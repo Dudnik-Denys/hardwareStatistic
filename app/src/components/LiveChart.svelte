@@ -1,0 +1,167 @@
+<script lang="ts">
+import uPlot from 'uplot';
+import 'uplot/dist/uPlot.min.css';
+
+import type { Sample } from '../bindings/Sample';
+import { ChartConst } from '../lib/constants';
+import { formatClockTime, formatOptional, formatPercent, formatTemperature } from '../lib/format';
+
+interface Props {
+	samples: Sample[];
+}
+
+interface LineStyle {
+	label: string;
+	scale: string;
+	colorName: string;
+	format: (value: number) => string;
+	read: (sample: Sample) => number | null;
+}
+
+const MS_PER_SECOND = 1000;
+const PERCENT_SCALE = 'percent';
+const TEMPERATURE_SCALE = 'celsius';
+const RIGHT_SIDE = 1;
+const NO_VALUE = '–';
+const LINES: LineStyle[] = [
+	{
+		label: 'Загрузка процессора',
+		scale: PERCENT_SCALE,
+		colorName: '--color-cpu-load',
+		format: formatPercent,
+		read: (sample) => sample.metrics.cpu.load_percent,
+	},
+	{
+		label: 'Загрузка графики',
+		scale: PERCENT_SCALE,
+		colorName: '--color-gpu-load',
+		format: formatPercent,
+		read: (sample) => sample.metrics.gpu.load_percent,
+	},
+	{
+		label: 'Температура процессора',
+		scale: TEMPERATURE_SCALE,
+		colorName: '--color-cpu-temperature',
+		format: formatTemperature,
+		read: (sample) => sample.metrics.cpu.temperature_celsius,
+	},
+];
+
+let { samples }: Props = $props();
+let container: HTMLDivElement | undefined = $state();
+let chart: uPlot | undefined = $state.raw();
+
+$effect(() => {
+	if (container) {
+		return mountChart(container);
+	}
+});
+
+$effect(() => {
+	chart?.setData(buildData(samples));
+});
+
+function mountChart(element: HTMLElement): () => void {
+	const plot = new uPlot(buildOptions(element), buildData([]), element);
+	const observer = new ResizeObserver(() => plot.setSize(measureSize(element, plot)));
+	observer.observe(element);
+	chart = plot;
+	return () => {
+		observer.disconnect();
+		plot.destroy();
+		chart = undefined;
+	};
+}
+
+function buildData(points: Sample[]): uPlot.AlignedData {
+	const times = points.map((sample) => sample.taken_at_ms / MS_PER_SECOND);
+	return [times, ...LINES.map((line) => points.map((sample) => line.read(sample)))];
+}
+
+function buildOptions(element: HTMLElement): uPlot.Options {
+	const timeSeries: uPlot.Series = {
+		label: 'Время',
+		value: (_plot, seconds: number | null) => formatOptional(seconds, formatSeconds) ?? NO_VALUE,
+	};
+	return {
+		...measureSize(element),
+		scales: { [PERCENT_SCALE]: { range: [ChartConst.PERCENT_MIN, ChartConst.PERCENT_MAX] } },
+		series: [timeSeries, ...LINES.map((line) => buildSeries(element, line))],
+		axes: buildAxes(element),
+	};
+}
+
+function measureSize(element: HTMLElement, plot?: uPlot): { width: number; height: number } {
+	const legendHeight = plot?.root.querySelector<HTMLElement>('.u-legend')?.offsetHeight ?? 0;
+	return {
+		width: element.clientWidth,
+		height: Math.max(element.clientHeight - legendHeight, ChartConst.HEIGHT_MIN),
+	};
+}
+
+function buildSeries(element: HTMLElement, line: LineStyle): uPlot.Series {
+	return {
+		label: line.label,
+		scale: line.scale,
+		width: ChartConst.LINE_WIDTH,
+		points: { show: false },
+		stroke: () => readColor(element, line.colorName),
+		value: (_plot, value: number | null) => formatOptional(value, line.format) ?? NO_VALUE,
+	};
+}
+
+function buildAxes(element: HTMLElement): uPlot.Axis[] {
+	const stroke = () => readColor(element, '--color-text-muted');
+	const grid = { stroke: () => readColor(element, '--color-border') };
+	const shared = { stroke, grid, ticks: grid };
+	return [
+		{
+			...shared,
+			space: ChartConst.TIME_LABEL_SPACE,
+			values: (_plot, splits) => splits.map((seconds) => formatSeconds(seconds)),
+		},
+		{
+			...shared,
+			scale: PERCENT_SCALE,
+			values: (_plot, splits) => splits.map((percent) => formatPercent(percent)),
+		},
+		{
+			...shared,
+			scale: TEMPERATURE_SCALE,
+			side: RIGHT_SIDE,
+			grid: { show: false },
+			values: (_plot, splits) => splits.map((celsius) => formatTemperature(celsius)),
+		},
+	];
+}
+
+function formatSeconds(seconds: number): string {
+	return formatClockTime(seconds * MS_PER_SECOND);
+}
+
+function readColor(element: HTMLElement, colorName: string): string {
+	return getComputedStyle(element).getPropertyValue(colorName).trim();
+}
+</script>
+
+<section class="panel">
+	<div class="chart" bind:this={container}></div>
+</section>
+
+<style>
+.panel {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	padding: 0.75rem;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: 0.5rem;
+}
+
+.chart {
+	flex: 1 1 0;
+	min-height: 16rem;
+	overflow: hidden;
+}
+</style>

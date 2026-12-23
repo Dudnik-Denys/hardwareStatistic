@@ -1,5 +1,5 @@
 /**
- * Хук PreToolUse: субагенты `implementer` и `checker` — только последний шаг цепочки исполнителей.
+ * Хук PreToolUse: субагент `checker` — только последний шаг цепочки прогонов.
  * Без свежего разрешения от `delegate.ts` (.claude/delegation.md) запуск отклоняется.
  * Остальные субагенты и инструменты не затрагиваются.
  */
@@ -11,7 +11,6 @@ interface HookInput {
 }
 
 const DELEGATE_COMMAND: Record<string, string> = {
-	implementer: 'bun .claude/scripts/delegate.ts implement <спек.md>',
 	checker: 'bun .claude/scripts/delegate.ts check <режим> [модуль]',
 };
 

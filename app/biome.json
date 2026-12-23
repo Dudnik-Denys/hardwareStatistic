@@ -1,0 +1,19 @@
+{
+	"files": { "includes": ["**", "!dist", "!src-tauri", "!src/bindings"] },
+	"formatter": { "indentStyle": "tab", "lineWidth": 100 },
+	"javascript": {
+		"formatter": { "quoteStyle": "single", "trailingCommas": "all", "semicolons": "always" }
+	},
+	"html": { "experimentalFullSupportEnabled": true, "formatter": { "enabled": true } },
+	"linter": {
+		"rules": {
+			"complexity": {
+				"noExcessiveCognitiveComplexity": "error",
+				"noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 40 } },
+				"useMaxParams": { "level": "error", "options": { "max": 3 } }
+			},
+			"style": { "noNonNullAssertion": "error" },
+			"suspicious": { "noExplicitAny": "error" }
+		}
+	}
+}

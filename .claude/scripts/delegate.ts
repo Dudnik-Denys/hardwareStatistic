@@ -1,18 +1,19 @@
 // Служебный скрипт одним файлом: превышение лимита имён — файловые функции node:fs.
 /**
- * Маршрутизатор исполнителей: отдаёт работу внешним CLI (Antigravity, Codex) по цепочке с учётом
- * остатка лимитов, а когда цепочка исчерпана — возвращает её основному агенту для субагента Claude.
+ * Маршрутизатор внешних исполнителей (Antigravity, Codex) по цепочке с учётом остатка лимитов.
+ * Код по спеку сначала пишет субагент `implementer` (Sonnet), `implement` — запасной путь, когда его
+ * лимит исчерпан; прогоны `check` при исчерпанной цепочке возвращаются субагенту `checker`.
  * Схема и пороги — `.claude/CLAUDE.md`, «Распределение работы», и `.claude/delegation.md`.
  *
  * bun .claude/scripts/delegate.ts implement <спек.md> [--note "текст"] [--continue] [--first neon|sol] — код по спеку
  *   --continue — часть уже сделана (ответ на вопрос, замечания ревью): исполнитель начинает с git diff
- * bun .claude/scripts/delegate.ts check <static|unit|integration|e2e> [модуль] [-- флаги]  — прогоны
- *   команды режимов — CHECK_COMMANDS; до каркаса проекта он пуст
+ * bun .claude/scripts/delegate.ts check <static|unit|integration> [модуль] [-- флаги]  — прогоны
+ *   команды режимов — CHECK_COMMANDS
  * bun .claude/scripts/delegate.ts limits                                 — остатки лимитов
- * bun .claude/scripts/delegate.ts allow-claude <implementer|checker>     — разрешить субагента Claude
+ * bun .claude/scripts/delegate.ts allow-claude checker                   — разрешить субагента Claude
  *   на 30 минут в обход внешних исполнителей (только по прямой просьбе пользователя)
  *
- * Последняя строка вывода — `STATUS: done | question | failed | claude <агент>`.
+ * Последняя строка вывода — `STATUS: done | question | failed | claude checker`.
  */
 import { spawnSync } from 'node:child_process';
 import {
@@ -99,8 +100,8 @@ const USAGE_LOG_HEADER = [
 // Запасной вариант шага кода на Codex — Terra xhigh:
 // { name: 'terra', cli: 'codex', model: 'gpt-6.1-terra', effort: 'xhigh', … }.
 // Luna не справляется на high — поднять до 'xhigh'.
-// Codex первым — на время замера его расхода на код; затем ['neon', 'sol'].
-const IMPLEMENT_ORDER: ExecutorName[] = ['sol', 'neon'];
+// Порядок кода (решение пользователя 2026-12-23): субагент implementer (Sonnet) → Gemini → Codex.
+const IMPLEMENT_ORDER: ExecutorName[] = ['neon', 'sol'];
 
 const EXECUTORS: Record<ExecutorName, Executor> = {
 	neon: {
@@ -139,17 +140,24 @@ const EXECUTORS: Record<ExecutorName, Executor> = {
 	},
 };
 
-const CHAINS: Record<Role, { executors: ExecutorName[]; claudeAgent: GuardedAgent }> = {
-	implement: { executors: IMPLEMENT_ORDER, claudeAgent: 'implementer' },
+const CHAINS: Record<Role, { executors: ExecutorName[]; claudeAgent?: GuardedAgent }> = {
+	implement: { executors: IMPLEMENT_ORDER },
 	check: { executors: ['luna', 'helium'], claudeAgent: 'checker' },
 };
 
-// Заполняется с каркасом проекта, те же команды — в CLAUDE.md, «Commands»:
-// static: () => ['<линтер>', '<типы>'], unit: (args) => [`<команда> ${args}`.trim()], …
-const CHECK_COMMANDS: Record<string, (args: string) => string[]> = {};
+// Те же команды — в CLAUDE.md, «Commands».
+const CHECK_COMMANDS: Record<string, (args: string) => string[]> = {
+	static: () => [
+		'cargo fmt --check',
+		'cargo clippy --workspace --all-targets -- -D warnings',
+		'bun run --cwd app check',
+	],
+	unit: (args) => [`cargo test --workspace --lib --bins ${args}`.trim()],
+	integration: (args) => [`cargo test --workspace --test '*' ${args}`.trim()],
+};
 
-const MODEL_SUMMARY_MODES = new Set(['integration', 'e2e']);
-const SHARED_RESOURCE_MODES = new Set(['integration', 'e2e']);
+const MODEL_SUMMARY_MODES = new Set(['integration']);
+const SHARED_RESOURCE_MODES = new Set(['integration']);
 
 const STATUS_LINE = /^\s*STATUS:\s*(done|question|failed)\s*$/im;
 const LIMIT_PATTERN =
@@ -250,13 +258,6 @@ async function runCheck(args: string[]): Promise<void> {
 	const flags = separator >= 0 ? args.slice(separator + 1) : [];
 	const [mode = 'static', module = ''] = positional;
 	const buildCommands = CHECK_COMMANDS[mode];
-
-	if (Object.keys(CHECK_COMMANDS).length === 0) {
-		console.error(
-			'Команды проверок не заданы: каркаса проекта ещё нет (CLAUDE.md, «Commands»; CHECK_COMMANDS в delegate.ts).',
-		);
-		process.exit(2);
-	}
 
 	if (!buildCommands) {
 		console.error(`Неизвестный режим: ${mode}. Есть: ${Object.keys(CHECK_COMMANDS).join(', ')}`);
@@ -588,7 +589,7 @@ function buildCheckSummaryTask({ mode, runs, failureLines, runDir }: FailureSumm
 		`Режим \`${mode}\`. Команды **уже выполнены** скриптом — не запускай их снова и ничего не меняй.`,
 		`Упавшие команды:\n${commands}`,
 		`Строки с маркерами ошибок:\n\`\`\`text\n${failureLines}\n\`\`\``,
-		`Дополни факты из журналов и из артефактов e2e (\`error-context.md\`, трассировки — пути в журнале) и составь отчёт по формату роли. Папка прогона: \`${runDir}\`.`,
+		`Дополни факты из журналов и составь отчёт по формату роли. Папка прогона: \`${runDir}\`.`,
 		'Статус в последней строке: `STATUS: done`, если отчёт составлен (даже когда тесты упали).',
 	].join('\n\n');
 }
@@ -645,6 +646,12 @@ function finishWithClaude({
 		printChangedFiles(changedFiles);
 	}
 	const agent = CHAINS[role].claudeAgent;
+
+	if (!agent) {
+		console.log(`\nВнешняя цепочка исчерпана. Журналы: ${runDir}\n\nSTATUS: failed`);
+		return;
+	}
+
 	grantClaudeAgent(agent);
 	console.log(
 		`\nВнешняя цепочка исчерпана, субагент ${agent} разрешён на 30 минут. Журналы: ${runDir}\n\nSTATUS: claude ${agent}`,

@@ -13,7 +13,7 @@
 .vscode/
 !/.vscode/
 
-# Зависимости и сборка; остальное — с каркасом
+# Зависимости и сборка
 target/
 node_modules/
 dist/
@@ -21,3 +21,6 @@ dist/
 # Локальные данные
 *.sqlite
 *.sqlite-*
+
+# Сгенерировано Tauri
+app/src-tauri/gen/

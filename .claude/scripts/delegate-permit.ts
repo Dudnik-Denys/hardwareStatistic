@@ -1,5 +1,5 @@
 /**
- * Разрешение на субагентов Claude `implementer` и `checker`: их запуск пропускает хук
+ * Разрешение на субагента Claude `checker`: его запуск пропускает хук
  * `.claude/hooks/require-delegate.ts`, только если за последние 30 минут `delegate.ts` вернул
  * `STATUS: claude <агент>` или пользователь разрешил его явно (`delegate.ts allow-claude <агент>`).
  */
@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export const GUARDED_AGENTS = ['implementer', 'checker'] as const;
+export const GUARDED_AGENTS = ['checker'] as const;
 export type GuardedAgent = (typeof GUARDED_AGENTS)[number];
 
 const PERMIT_DIR = join(homedir(), '.cache', 'hardware-statistic-delegate');

@@ -91,5 +91,5 @@ fn is_valid(celsius: f32) -> bool {
 ## Форматирование и линтер
 
 - Формат — `rustfmt` с настройками по умолчанию. Линтер — `clippy`, предупреждения — ошибки.
-- С каркасом включаются `too_many_arguments` и `too_many_lines` с лимитами `code.md`, `unwrap_used`, `expect_used`, `undocumented_unsafe_blocks`. `self` в лимит аргументов не входит.
+- Ошибкой включены `too_many_arguments`, `too_many_lines`, `unwrap_used`, `expect_used`, `panic`, `undocumented_unsafe_blocks` (`Cargo.toml`, `clippy.toml`). `self` в лимит аргументов не входит, но `clippy` его считает: у него лимит 4, а свободную функцию с 4 аргументами ловит ревью.
 - Лимит импортов считается по именам в `use`, его смотрит ревью. `use …::*` — только в тестах (`use super::*`).

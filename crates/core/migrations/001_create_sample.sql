@@ -1,0 +1,27 @@
+-- Дробные значения хранятся целыми: проценты и градусы умножены на 100, ватты — на 1000.
+CREATE TABLE sample (
+    taken_at_ms INTEGER PRIMARY KEY,
+    cpu_load_centipercent INTEGER,
+    cpu_frequency_mhz INTEGER,
+    cpu_power_milliwatts INTEGER,
+    cpu_temperature_centicelsius INTEGER,
+    gpu_load_centipercent INTEGER,
+    gpu_frequency_mhz INTEGER,
+    gpu_power_milliwatts INTEGER,
+    gpu_temperature_centicelsius INTEGER,
+    gpu_memory_bytes INTEGER,
+    memory_used_bytes INTEGER,
+    memory_total_bytes INTEGER,
+    swap_used_bytes INTEGER,
+    memory_pressure_percent INTEGER,
+    neural_engine_milliwatts INTEGER,
+    chip_milliwatts INTEGER,
+    system_milliwatts INTEGER,
+    disk_read_bytes INTEGER,
+    disk_written_bytes INTEGER,
+    network_received_bytes INTEGER,
+    network_sent_bytes INTEGER,
+    battery_charge_percent INTEGER,
+    battery_is_charging INTEGER,
+    battery_is_plugged INTEGER
+) STRICT;

@@ -1,0 +1,25 @@
+{
+	"name": "hwstat-window",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"format": "biome check --write",
+		"check": "biome check --error-on-warnings && svelte-check --fail-on-warnings",
+		"tauri": "tauri"
+	},
+	"dependencies": {
+		"@tauri-apps/api": "^2.13.0",
+		"uplot": "^1.6.32"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.12",
+		"@sveltejs/vite-plugin-svelte": "^7.4.0",
+		"@tauri-apps/cli": "^2.13.1",
+		"svelte": "^5.63.0",
+		"svelte-check": "^4.8.2",
+		"typescript": "^6",
+		"vite": "^8.4.5"
+	}
+}
