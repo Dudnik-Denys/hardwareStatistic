@@ -1,0 +1,91 @@
+{
+	"permissions": {
+		"deny": [
+			"Bash(git push --force*)",
+			"Bash(git push -f*)",
+			"Bash(git push * --force*)",
+			"Bash(git push * -f*)",
+			"Read(**/.env)",
+			"Read(**/.env.*)",
+			"Bash(cat .env*)",
+			"Bash(cat */.env*)",
+			"Bash(* .env)",
+			"Bash(* .env *)",
+			"Bash(* .env.*)",
+			"Bash(* */.env)",
+			"Bash(* */.env *)",
+			"Bash(* */.env.*)",
+			"Bash(* \".env\"*)",
+			"Bash(* '.env'*)",
+			"Bash(* \"*/.env\"*)",
+			"Bash(* '*/.env'*)",
+			"Read(**/*.pem)",
+			"Read(**/*.key)",
+			"Read(**/*.secrets)",
+			"Read(**/.envrc)",
+			"Read(**/*service-account*.json)",
+			"Bash(* *service-account*.json*)",
+			"Read(~/.ssh/**)",
+			"Read(~/.aws/**)",
+			"Bash(grep -r*)",
+			"Bash(grep -R*)",
+			"Bash(grep * -r*)",
+			"Bash(grep * -R*)",
+			"Bash(grep *--recursive*)",
+			"Bash(grep -nr*)",
+			"Bash(grep -ir*)",
+			"Bash(grep -lr*)",
+			"Bash(grep -Hr*)",
+			"Bash(grep -inr*)",
+			"Bash(grep -nir*)",
+			"Bash(grep -nR*)",
+			"Bash(grep -iR*)",
+			"Bash(grep -lR*)",
+			"Bash(grep -inR*)",
+			"Bash(* *.pem)",
+			"Bash(* *.pem *)",
+			"Bash(* *.key)",
+			"Bash(* *.key *)",
+			"Bash(* *.secrets)",
+			"Bash(* *.secrets *)",
+			"Bash(* .envrc*)",
+			"Bash(* */.envrc*)",
+			"Bash(* ~/.ssh/*)",
+			"Bash(* ~/.aws/*)"
+		],
+		"ask": [
+			"Bash(git push *)",
+			"Bash(git commit *)",
+			"Bash(brew install *)",
+			"Bash(docker compose down -v*)",
+			"Bash(docker compose down --volumes*)",
+			"Bash(docker compose down * -v*)",
+			"Bash(docker compose down * --volumes*)",
+			"Bash(git reset --hard*)",
+			"Bash(git clean *)",
+			"Bash(git checkout -- *)",
+			"Bash(git restore *)",
+			"Bash(git branch -D *)",
+			"Bash(rm -rf *)",
+			"Bash(rm -r *)",
+			"Bash(docker volume rm*)",
+			"Bash(git checkout .*)",
+			"Bash(git checkout -f*)",
+			"Bash(git stash drop*)"
+		]
+	},
+	"hooks": {
+		"PreToolUse": [
+			{
+				"matcher": "Agent|Task",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bun \"$CLAUDE_PROJECT_DIR/.claude/hooks/require-delegate.ts\"",
+						"timeout": 10
+					}
+				]
+			}
+		]
+	}
+}

@@ -1,0 +1,95 @@
+{
+	"editor.unicodeHighlight.allowedLocales": {
+		"uk": true,
+		"ru": true
+	},
+	"editor.formatOnSave": true,
+	"better-comments.tags": [
+		{
+			"tag": "ENUMS:",
+			"color": "#E5C07B",
+			"bold": true
+		},
+		{
+			"tag": "TYPES:",
+			"color": "#E5C07B",
+			"bold": true
+		},
+		{
+			"tag": "CONSTANTS:",
+			"color": "#E5C07B",
+			"bold": true
+		},
+		{
+			"tag": "CLASSES:",
+			"color": "#E5C07B",
+			"bold": true
+		},
+		{
+			"tag": "STRUCTS:",
+			"color": "#E5C07B",
+			"bold": true
+		},
+		{
+			"tag": "FACTORY:",
+			"color": "#E5C07B",
+			"bold": true
+		},
+		{
+			"tag": "FUNCTIONS:",
+			"color": "#E5C07B",
+			"bold": true
+		},
+		{
+			"tag": "FUNCTIONS - CONVENIENCE:",
+			"color": "#E5C07B",
+			"bold": true
+		},
+		{
+			"tag": "ELEMENTS:",
+			"color": "#B2FF00",
+			"bold": true
+		},
+		{
+			"tag": "NAVIGATION:",
+			"color": "#B2FF00",
+			"bold": true
+		},
+		{
+			"tag": "ACTIONS:",
+			"color": "#B2FF00",
+			"bold": true
+		},
+		{
+			"tag": "CHECKS:",
+			"color": "#B2FF00",
+			"bold": true
+		},
+		{
+			"tag": "CONVENIENCE:",
+			"color": "#B2FF00",
+			"bold": true
+		},
+		{
+			"tag": "!",
+			"color": "#FF2D00"
+		},
+		{
+			"tag": "?",
+			"color": "#3498DB"
+		},
+		{
+			"tag": "//",
+			"color": "#474747",
+			"strikethrough": true
+		},
+		{
+			"tag": "todo",
+			"color": "#FF8C00"
+		},
+		{
+			"tag": "*",
+			"color": "#98C379"
+		}
+	]
+}

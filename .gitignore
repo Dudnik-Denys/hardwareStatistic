@@ -1,0 +1,23 @@
+.DS_Store
+.env
+.env.*
+.envrc
+*.pem
+*.key
+*.secrets
+*service-account*.json
+.claude/settings.local.json
+*.log
+
+# VS Code: настройки проекта — только в корне
+.vscode/
+!/.vscode/
+
+# Зависимости и сборка; остальное — с каркасом
+target/
+node_modules/
+dist/
+
+# Локальные данные
+*.sqlite
+*.sqlite-*
