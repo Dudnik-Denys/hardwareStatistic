@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use hwstat_core::paths::AppPaths;
 use hwstat_core::process::ProcessUsage;
+use hwstat_core::recording::Recording;
 use hwstat_core::sample::{
     BatteryMetrics, CpuMetrics, GpuMetrics, MemoryMetrics, Metrics, PowerMetrics, Sample,
     TrafficMetrics,
@@ -42,6 +43,16 @@ pub fn create_process_usage(name: &str, load_percent: f32) -> ProcessUsage {
         name: name.to_owned(),
         load_percent,
         memory_bytes: 268_435_456,
+    }
+}
+
+pub fn create_recording(name: Option<String>) -> Recording {
+    Recording {
+        id: 5,
+        name,
+        started_at_ms: 1_800_000_000_000,
+        ended_at_ms: None,
+        end_reason: None,
     }
 }
 

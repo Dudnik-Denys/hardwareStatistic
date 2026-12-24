@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::{IpcError, apply_timeouts};
+use crate::recording::{Recording, RecordingError};
 use crate::sample::Sample;
 
 // TYPES:
@@ -13,6 +14,8 @@ use crate::sample::Sample;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Request {
     LatestSample,
+    StartRecording { name: Option<String> },
+    StopRecording,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -21,6 +24,9 @@ pub enum Request {
 #[allow(clippy::large_enum_variant)]
 pub enum Response {
     LatestSample { sample: Option<Sample> },
+    RecordingStarted { recording: Recording },
+    RecordingStopped { recording: Recording },
+    RecordingRejected { error: RecordingError },
     Unsupported,
 }
 

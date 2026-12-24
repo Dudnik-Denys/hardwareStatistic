@@ -1,16 +1,34 @@
+pub mod report;
 #[cfg(test)]
 mod tests;
+mod time;
 
+use chrono::TimeZone;
+use hwstat_core::recording::Recording;
 use hwstat_core::sample::{
     BatteryMetrics, CpuMetrics, GpuMetrics, MemoryMetrics, Metrics, PowerMetrics, Sample,
     TrafficMetrics,
 };
 
+use self::time::{format_duration, format_moment};
+
 // TYPES:
 
 type Row = (&'static str, Option<String>);
 
+type Group = (&'static str, Vec<Row>);
+
 // CONSTANTS:
+
+pub const NO_RECORDINGS_MESSAGE: &str = "Записей ещё нет";
+const NUMBER_TITLE: &str = "№";
+const NAME_TITLE: &str = "Название";
+const STARTED_TITLE: &str = "Начало";
+const DURATION_TITLE: &str = "Длительность";
+const ONGOING_DURATION: &str = "идёт";
+const NUMBER_WIDTH: usize = 6;
+const STARTED_WIDTH: usize = 25;
+const COLUMN_SPACING: usize = 2;
 
 const NO_SAMPLES_MESSAGE: &str = "Замеров ещё нет, повторите через несколько секунд";
 const NAME_WIDTH: usize = 18;
@@ -28,20 +46,80 @@ pub fn format_report(sample: Option<&Sample>) -> String {
     }
 }
 
+pub fn format_started_recording(recording: &Recording, time_zone: &impl TimeZone) -> String {
+    let name = name_recording(recording, time_zone);
+    format!("Запись № {} началась: {name}", recording.id)
+}
+
+pub fn format_recording_list(recordings: &[Recording], time_zone: &impl TimeZone) -> String {
+    if recordings.is_empty() {
+        return NO_RECORDINGS_MESSAGE.to_owned();
+    }
+
+    let names: Vec<String> = recordings
+        .iter()
+        .map(|recording| name_recording(recording, time_zone))
+        .collect();
+    let name_width = measure_name_width(&names);
+    let titles = [NUMBER_TITLE, NAME_TITLE, STARTED_TITLE, DURATION_TITLE];
+    let header = format_list_line(titles, name_width);
+    let lines = recordings.iter().zip(&names).map(|(recording, name)| {
+        let number = recording.id.to_string();
+        let started = format_moment(recording.started_at_ms, time_zone);
+        let duration = format_listed_duration(recording);
+        format_list_line([&number, name, &started, &duration], name_width)
+    });
+    let table: Vec<String> = std::iter::once(header).chain(lines).collect();
+    table.join("\n")
+}
+
+fn name_recording(recording: &Recording, time_zone: &impl TimeZone) -> String {
+    recording
+        .name
+        .clone()
+        .unwrap_or_else(|| format_moment(recording.started_at_ms, time_zone))
+}
+
+fn measure_name_width(names: &[String]) -> usize {
+    let titles = std::iter::once(NAME_TITLE);
+    let longest = names
+        .iter()
+        .map(String::as_str)
+        .chain(titles)
+        .map(|name| name.chars().count())
+        .max();
+    longest.unwrap_or_default() + COLUMN_SPACING
+}
+
+fn format_listed_duration(recording: &Recording) -> String {
+    match recording.ended_at_ms {
+        Some(ended_at_ms) => format_duration(ended_at_ms.saturating_sub(recording.started_at_ms)),
+        None => ONGOING_DURATION.to_owned(),
+    }
+}
+
+fn format_list_line(cells: [&str; 4], name_width: usize) -> String {
+    let [number, name, started, duration] = cells;
+    format!("{number:<NUMBER_WIDTH$}{name:<name_width$}{started:<STARTED_WIDTH$}{duration}")
+}
+
 fn format_metrics(metrics: &Metrics) -> String {
-    let groups = [
+    let tables: Vec<String> = list_groups(metrics)
+        .into_iter()
+        .filter_map(|(title, rows)| format_group(title, rows))
+        .collect();
+    tables.join("\n\n")
+}
+
+fn list_groups(metrics: &Metrics) -> [Group; 6] {
+    [
         ("Процессор", list_cpu_rows(&metrics.cpu)),
         ("Графика", list_gpu_rows(&metrics.gpu)),
         ("Память", list_memory_rows(&metrics.memory)),
         ("Мощность", list_power_rows(&metrics.power)),
         ("Диск и сеть", list_traffic_rows(&metrics.traffic)),
         ("Батарея", list_battery_rows(&metrics.battery)),
-    ];
-    let tables: Vec<String> = groups
-        .into_iter()
-        .filter_map(|(title, rows)| format_group(title, rows))
-        .collect();
-    tables.join("\n\n")
+    ]
 }
 
 fn format_group(title: &str, rows: Vec<Row>) -> Option<String> {
@@ -49,6 +127,10 @@ fn format_group(title: &str, rows: Vec<Row>) -> Option<String> {
         .into_iter()
         .filter_map(|(name, value)| value.map(|value| format!("  {name:<NAME_WIDTH$}{value}")))
         .collect();
+    format_titled_block(title, lines)
+}
+
+fn format_titled_block(title: &str, lines: Vec<String>) -> Option<String> {
     (!lines.is_empty()).then(|| format!("{title}\n{}", lines.join("\n")))
 }
 
