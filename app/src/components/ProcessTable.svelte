@@ -71,7 +71,7 @@ thead th {
 }
 
 .value {
-	width: 6rem;
+	width: 7rem;
 	text-align: right;
 	vertical-align: top;
 	font-variant-numeric: tabular-nums;

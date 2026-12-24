@@ -2,17 +2,10 @@
 import { tick } from 'svelte';
 
 import type { RecordingDetails } from '../bindings/RecordingDetails';
-import {
-	describeEndReason,
-	formatDuration,
-	formatMoment,
-	listLoadLeaderRows,
-	listMemoryLeaderRows,
-	nameRecording,
-} from '../lib/format';
+import { describeEndReason, formatDuration, formatMoment, nameRecording } from '../lib/format';
 import type { RecordingLibrary } from '../lib/recordings.svelte';
-import MetricChart from './MetricChart.svelte';
-import ProcessTable from './ProcessTable.svelte';
+import ChartPanel from './ChartPanel.svelte';
+import ProcessLeadersTables from './ProcessLeadersTables.svelte';
 import SummaryTable from './SummaryTable.svelte';
 
 interface Props {
@@ -83,27 +76,13 @@ async function cancelDelete(): Promise<void> {
 		{/if}
 	</header>
 
-	<MetricChart samples={details.chart.samples} gapMs={details.chart.gap_ms} />
+	<ChartPanel samples={details.chart.samples} gapMs={details.chart.gap_ms} />
 
 	{#if report.summary}
 		<SummaryTable summary={report.summary} />
 	{/if}
 
-	{#if report.processes.by_load.length > 0}
-		<ProcessTable
-			title="Процессы по загрузке, % одного ядра"
-			columns={['средняя', 'пик']}
-			rows={listLoadLeaderRows(report.processes.by_load)}
-		/>
-	{/if}
-
-	{#if report.processes.by_memory.length > 0}
-		<ProcessTable
-			title="Процессы по памяти"
-			columns={['пик']}
-			rows={listMemoryLeaderRows(report.processes.by_memory)}
-		/>
-	{/if}
+	<ProcessLeadersTables processes={report.processes} loadPeakTitle="пик" />
 </article>
 
 <style>

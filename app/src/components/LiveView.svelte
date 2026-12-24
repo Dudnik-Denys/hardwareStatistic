@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { Sample } from '../bindings/Sample';
+import { LOAD_GROUP } from '../lib/chartLines';
 import { ChartConst } from '../lib/constants';
 import { listMetricCards } from '../lib/format';
 import MetricCard from './MetricCard.svelte';
@@ -27,7 +28,7 @@ const cards = $derived(latestSample ? listMetricCards(latestSample.metrics) : []
 			<MetricCard title={card.title} rows={card.rows} />
 		{/each}
 	</div>
-	<MetricChart {samples} gapMs={ChartConst.LIVE_GAP_MS} />
+	<MetricChart {samples} gapMs={ChartConst.LIVE_GAP_MS} lines={LOAD_GROUP.lines} />
 {:else if !errorText}
 	<p class="waiting">{WAITING_TEXT}</p>
 {/if}

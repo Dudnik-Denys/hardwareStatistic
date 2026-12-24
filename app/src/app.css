@@ -8,9 +8,10 @@
 	--color-error: #c5221f;
 	--color-accent: #0a6cff;
 	--color-recording: #d70015;
-	--color-cpu-load: #0a6cff;
-	--color-gpu-load: #1f8f4e;
-	--color-cpu-temperature: #d9480f;
+	--color-line-first: #0a6cff;
+	--color-line-second: #1f8f4e;
+	--color-line-third: #d9480f;
+	--color-line-fourth: #b0379b;
 	font-family: system-ui, sans-serif;
 	font-size: 14px;
 }
@@ -25,9 +26,10 @@
 		--color-error: #ff6b66;
 		--color-accent: #4c9bff;
 		--color-recording: #ff453a;
-		--color-cpu-load: #4c9bff;
-		--color-gpu-load: #43c278;
-		--color-cpu-temperature: #ff8a4c;
+		--color-line-first: #3987e5;
+		--color-line-second: #199e70;
+		--color-line-third: #d95926;
+		--color-line-fourth: #c45bb0;
 	}
 }
 
@@ -35,4 +37,18 @@ body {
 	margin: 0;
 	background: var(--color-background);
 	color: var(--color-text);
+}
+
+button[aria-pressed] {
+	padding: 0.25rem 0.75rem;
+	font: inherit;
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: 0.5rem;
+}
+
+button[aria-pressed="true"] {
+	border-color: var(--color-accent);
+	box-shadow: inset 0 0 0 1px var(--color-accent);
 }

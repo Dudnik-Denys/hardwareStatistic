@@ -2,6 +2,7 @@ import type { BatteryMetrics } from '../bindings/BatteryMetrics';
 import type { CpuMetrics } from '../bindings/CpuMetrics';
 import type { EndReason } from '../bindings/EndReason';
 import type { GpuMetrics } from '../bindings/GpuMetrics';
+import type { HistoryRange } from '../bindings/HistoryRange';
 import type { MemoryMetrics } from '../bindings/MemoryMetrics';
 import type { Metrics } from '../bindings/Metrics';
 import type { MetricsSummary } from '../bindings/MetricsSummary';
@@ -45,6 +46,9 @@ const MEGABYTE = 1024 * KILOBYTE;
 const GIGABYTE = 1024 * MEGABYTE;
 const SECONDS_PER_MINUTE = 60;
 const MINUTES_PER_HOUR = 60;
+const HOURS_PER_DAY = 24;
+const MS_PER_MINUTE = SECONDS_PER_MINUTE * MS_PER_SECOND;
+const MS_PER_DAY = HOURS_PER_DAY * MINUTES_PER_HOUR * MS_PER_MINUTE;
 
 const WHOLE_NUMBER = new Intl.NumberFormat(LOCALE, {
 	maximumFractionDigits: 0,
@@ -61,6 +65,7 @@ const CLOCK_TIME = new Intl.DateTimeFormat(LOCALE, {
 	second: '2-digit',
 });
 const DAY_MONTH = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'long' });
+const SHORT_DAY_MONTH = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short' });
 const HOUR_MINUTE = new Intl.DateTimeFormat(LOCALE, { hour: '2-digit', minute: '2-digit' });
 
 const END_REASON_TEXTS: Record<EndReason, string | null> = {
@@ -124,8 +129,41 @@ export function formatTemperature(celsius: number): string {
 	return `${WHOLE_NUMBER.format(celsius)} °C`;
 }
 
-export function formatClockTime(timeMs: number): string {
-	return CLOCK_TIME.format(timeMs);
+export function formatPower(watts: number): string {
+	return `${DECIMAL_NUMBER.format(watts)} Вт`;
+}
+
+export function formatBytes(bytes: number): string {
+	if (bytes >= GIGABYTE) {
+		return `${DECIMAL_NUMBER.format(bytes / GIGABYTE)} ГБ`;
+	}
+	if (bytes >= MEGABYTE) {
+		return `${DECIMAL_NUMBER.format(bytes / MEGABYTE)} МБ`;
+	}
+	return `${DECIMAL_NUMBER.format(bytes / KILOBYTE)} КБ`;
+}
+
+export function formatSpeed(bytesPerSecond: number): string {
+	return `${formatBytes(bytesPerSecond)}/с`;
+}
+
+export function formatTimeTick(timeMs: number, stepMs: number): string {
+	if (stepMs >= MS_PER_DAY || isMidnight(timeMs)) {
+		return SHORT_DAY_MONTH.format(timeMs);
+	}
+
+	return stepMs >= MS_PER_MINUTE ? HOUR_MINUTE.format(timeMs) : CLOCK_TIME.format(timeMs);
+}
+
+export function formatChartTime(timeMs: number, chartSpanMs: number): string {
+	const isLongerThanDay = chartSpanMs > MS_PER_DAY;
+	return isLongerThanDay
+		? `${SHORT_DAY_MONTH.format(timeMs)}, ${HOUR_MINUTE.format(timeMs)}`
+		: CLOCK_TIME.format(timeMs);
+}
+
+export function formatRange(range: HistoryRange): string {
+	return `${formatMoment(range.from_ms)} – ${formatMoment(range.to_ms)}`;
 }
 
 export function formatMoment(timeMs: number): string {
@@ -152,6 +190,11 @@ export function formatDuration(durationMs: number): string {
 
 export function formatOptional<T>(value: T | null, format: (value: T) => string): string | null {
 	return value === null ? null : format(value);
+}
+
+function isMidnight(timeMs: number): boolean {
+	const time = new Date(timeMs);
+	return time.getHours() === 0 && time.getMinutes() === 0 && time.getSeconds() === 0;
 }
 
 function listMetricGroups(metrics: Metrics): DraftGroup[] {
@@ -240,24 +283,6 @@ function keepPresentRows(rows: DraftRow[]): MetricRow[] {
 
 function formatFrequency(frequencyMhz: number): string {
 	return `${WHOLE_NUMBER.format(frequencyMhz)} МГц`;
-}
-
-function formatPower(watts: number): string {
-	return `${DECIMAL_NUMBER.format(watts)} Вт`;
-}
-
-function formatBytes(bytes: number): string {
-	if (bytes >= GIGABYTE) {
-		return `${DECIMAL_NUMBER.format(bytes / GIGABYTE)} ГБ`;
-	}
-	if (bytes >= MEGABYTE) {
-		return `${DECIMAL_NUMBER.format(bytes / MEGABYTE)} МБ`;
-	}
-	return `${DECIMAL_NUMBER.format(bytes / KILOBYTE)} КБ`;
-}
-
-function formatSpeed(bytesPerSecond: number): string {
-	return `${formatBytes(bytesPerSecond)}/с`;
 }
 
 function formatFlag(isSet: boolean): string {

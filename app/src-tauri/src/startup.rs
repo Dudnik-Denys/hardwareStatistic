@@ -14,7 +14,7 @@ use hwstat_core::storage::{Database, StorageError};
 use tauri::{ActivationPolicy, AppHandle, Manager, RunEvent};
 use thiserror::Error;
 
-use crate::commands::recordings;
+use crate::commands::{history, recordings};
 use crate::requests::{ClientSlot, create_request_handler};
 use crate::{commands, tray, window};
 
@@ -92,6 +92,7 @@ fn run_event_loop(deps: ServiceDeps) -> Result<ExitCode, StartupError> {
         .invoke_handler(tauri::generate_handler![
             commands::list_recent_samples,
             commands::latest_sample,
+            history::history_details,
             recordings::list_recordings,
             recordings::recording_details,
             recordings::active_recording,

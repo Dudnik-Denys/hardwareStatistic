@@ -1,3 +1,4 @@
+pub(crate) mod history;
 pub(crate) mod recordings;
 
 use hwstat_core::clock::{Clock, SystemClock};

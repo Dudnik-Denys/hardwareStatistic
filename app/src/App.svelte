@@ -1,19 +1,23 @@
 <script lang="ts">
+import HistoryView from './components/HistoryView.svelte';
 import LiveView from './components/LiveView.svelte';
 import RecordingControls from './components/RecordingControls.svelte';
 import RecordingsView from './components/RecordingsView.svelte';
 import SettingsView from './components/SettingsView.svelte';
 import { AppTab } from './lib/constants';
+import { HistoryStore } from './lib/history.svelte';
 import { LiveSamples } from './lib/liveSamples.svelte';
 import { connectRecordings, RecordingControl, RecordingLibrary } from './lib/recordings.svelte';
 
 const TABS = [
 	{ tab: AppTab.Live, title: 'Сейчас' },
+	{ tab: AppTab.History, title: 'История' },
 	{ tab: AppTab.Recordings, title: 'Записи' },
 	{ tab: AppTab.Settings, title: 'Настройки' },
 ];
 
 const liveSamples = new LiveSamples();
+const historyStore = new HistoryStore();
 const library = new RecordingLibrary();
 const control = new RecordingControl(library);
 let activeTab = $state<AppTab>(AppTab.Live);
@@ -44,6 +48,8 @@ function openReport(recordingId: number): void {
 
 	{#if activeTab === AppTab.Live}
 		<LiveView samples={liveSamples.samples} errorText={liveSamples.errorText} />
+	{:else if activeTab === AppTab.History}
+		<HistoryView store={historyStore} />
 	{:else if activeTab === AppTab.Recordings}
 		<RecordingsView {library} {control} />
 	{:else}

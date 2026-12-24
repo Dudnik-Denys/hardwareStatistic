@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
+import type { HistoryDetails } from '../bindings/HistoryDetails';
+import type { HistoryRange } from '../bindings/HistoryRange';
 import type { Recording } from '../bindings/Recording';
 import type { RecordingDetails } from '../bindings/RecordingDetails';
 import type { Sample } from '../bindings/Sample';
@@ -10,6 +12,7 @@ import type { Settings } from '../bindings/Settings';
 
 const CommandName = {
 	LIST_RECENT_SAMPLES: 'list_recent_samples',
+	HISTORY_DETAILS: 'history_details',
 	LIST_RECORDINGS: 'list_recordings',
 	RECORDING_DETAILS: 'recording_details',
 	ACTIVE_RECORDING: 'active_recording',
@@ -32,6 +35,10 @@ const EventName = {
 
 export function listRecentSamples(): Promise<Sample[]> {
 	return invoke<Sample[]>(CommandName.LIST_RECENT_SAMPLES);
+}
+
+export function readHistoryDetails(range: HistoryRange): Promise<HistoryDetails> {
+	return invoke<HistoryDetails>(CommandName.HISTORY_DETAILS, { range });
 }
 
 export function listRecordings(): Promise<Recording[]> {
