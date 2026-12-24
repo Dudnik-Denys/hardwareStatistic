@@ -59,6 +59,7 @@ $effect(() => {
 
 $effect(() => {
 	chart?.setData(buildData(samples));
+	chart?.setLegend({}, false);
 });
 
 function mountChart(element: HTMLElement): () => void {
@@ -81,7 +82,8 @@ function buildData(points: Sample[]): uPlot.AlignedData {
 function buildOptions(element: HTMLElement): uPlot.Options {
 	const timeSeries: uPlot.Series = {
 		label: 'Время',
-		value: (_plot, seconds: number | null) => formatOptional(seconds, formatSeconds) ?? NO_VALUE,
+		value: (plot, seconds: number | null, seriesIndex) =>
+			formatOptional(pickShownValue(plot, seconds, seriesIndex), formatSeconds) ?? NO_VALUE,
 	};
 	return {
 		...measureSize(element),
@@ -106,8 +108,14 @@ function buildSeries(element: HTMLElement, line: LineStyle): uPlot.Series {
 		width: ChartConst.LINE_WIDTH,
 		points: { show: false },
 		stroke: () => readColor(element, line.colorName),
-		value: (_plot, value: number | null) => formatOptional(value, line.format) ?? NO_VALUE,
+		value: (plot, value: number | null, seriesIndex) =>
+			formatOptional(pickShownValue(plot, value, seriesIndex), line.format) ?? NO_VALUE,
 	};
+}
+
+function pickShownValue(plot: uPlot, hovered: number | null, seriesIndex: number): number | null {
+	const isHovering = typeof plot.legend.idx === 'number';
+	return isHovering ? hovered : (plot.data[seriesIndex]?.at(-1) ?? null);
 }
 
 function buildAxes(element: HTMLElement): uPlot.Axis[] {

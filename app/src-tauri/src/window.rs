@@ -19,7 +19,13 @@ const SAMPLE_EVENT: &str = "sample";
 
 // FUNCTIONS:
 
-pub(crate) fn open_window(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn open_or_report(app: &AppHandle) {
+    if let Err(error) = open_window(app) {
+        eprintln!("Не удалось открыть окно: {error}");
+    }
+}
+
+fn open_window(app: &AppHandle) -> tauri::Result<()> {
     match app.get_webview_window(WINDOW_LABEL) {
         Some(window) => focus_window(&window),
         None => create_window(app),

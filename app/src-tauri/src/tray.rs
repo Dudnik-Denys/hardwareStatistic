@@ -43,15 +43,9 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn handle_menu_event(app: &AppHandle, event: &MenuEvent) {
     match event.id().as_ref() {
-        OPEN_ITEM_ID => open_main_window(app),
+        OPEN_ITEM_ID => window::open_or_report(app),
         QUIT_ITEM_ID => app.exit(0),
         _ => {}
-    }
-}
-
-fn open_main_window(app: &AppHandle) {
-    if let Err(error) = window::open_window(app) {
-        eprintln!("Не удалось открыть окно: {error}");
     }
 }
 

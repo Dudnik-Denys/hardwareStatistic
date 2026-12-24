@@ -95,7 +95,7 @@ fn run_event_loop(deps: ServiceDeps) -> Result<ExitCode, StartupError> {
         })
         .build(tauri::generate_context!())?;
     app.set_activation_policy(ActivationPolicy::Accessory);
-    let exit_code = app.run_return(|_, event| keep_running_without_windows(event));
+    let exit_code = app.run_return(handle_run_event);
     Ok(u8::try_from(exit_code).map_or(ExitCode::FAILURE, ExitCode::from))
 }
 
@@ -144,11 +144,12 @@ fn present_event(app: &AppHandle, event: MonitorEvent) {
     }
 }
 
-fn keep_running_without_windows(event: RunEvent) {
-    if let RunEvent::ExitRequested {
-        code: None, api, ..
-    } = event
-    {
-        api.prevent_exit();
+fn handle_run_event(app: &AppHandle, event: RunEvent) {
+    match event {
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
+        RunEvent::Reopen { .. } => window::open_or_report(app),
+        _ => {}
     }
 }
