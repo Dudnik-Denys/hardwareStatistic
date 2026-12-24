@@ -1,7 +1,9 @@
 mod common;
 
 use std::error::Error;
+use std::path::Path;
 
+use hwstat_core::history::HistoryRange;
 use hwstat_core::recording::{EndReason, RecordingName};
 use hwstat_core::settings::{AutoStop, Settings};
 use hwstat_core::storage::{Database, StorageError, TimeRange};
@@ -15,8 +17,10 @@ const FIRST_MS: i64 = 1_800_000_000_000;
 const SECOND_MS: i64 = FIRST_MS + 1000;
 const THIRD_MS: i64 = FIRST_MS + 2000;
 const FOURTH_MS: i64 = FIRST_MS + 3000;
-const SCHEMA_VERSION: i64 = 2;
+const MINUTE_MS: i64 = 60_000;
+const SCHEMA_VERSION: i64 = 3;
 const FIRST_VERSION: i64 = 1;
+const SECOND_VERSION: i64 = 2;
 const NEWER_VERSION: i64 = 99;
 const STORED_LOAD: i64 = 4250;
 const RESTORED_LOAD: f32 = 42.5;
@@ -27,6 +31,29 @@ const WHOLE_RANGE: TimeRange = TimeRange {
 };
 
 // FUNCTIONS:
+
+fn create_second_schema(path: &Path) -> Result<(), Box<dyn Error>> {
+    // Прямое создание БД: схему прежней версии через публичный API не получить.
+    let old = Connection::open(path)?;
+    old.execute_batch(include_str!("../migrations/001_create_sample.sql"))?;
+    old.execute_batch(include_str!("../migrations/002_create_recording.sql"))?;
+    old.pragma_update(None, "user_version", SECOND_VERSION)?;
+    old.execute(
+        "INSERT INTO sample (taken_at_ms, cpu_load_centipercent) VALUES (?1, ?2)",
+        [SECOND_MS, STORED_LOAD],
+    )?;
+    old.execute(
+        "INSERT INTO recording (started_at_ms, ended_at_ms, end_reason)
+         VALUES (?1, ?2, 'stopped')",
+        [FIRST_MS, SECOND_MS],
+    )?;
+    old.execute("INSERT INTO process (id, name) VALUES (1, 'editor')", [])?;
+    old.execute(
+        "INSERT INTO process_sample VALUES (?1, 1, ?2, 1024)",
+        [SECOND_MS, STORED_LOAD],
+    )?;
+    Ok(())
+}
 
 #[test]
 fn creates_schema_on_first_open() -> Result<(), Box<dyn Error>> {
@@ -159,6 +186,30 @@ fn upgrades_the_first_schema_without_losing_samples() -> Result<(), Box<dyn Erro
     assert_eq!(samples[0].metrics.cpu.load_percent, Some(RESTORED_LOAD));
     assert_eq!(upgraded.list_recordings()?, []);
     assert!(Database::open_reader(&path).is_ok());
+    Ok(())
+}
+
+#[test]
+fn upgrades_the_second_schema_without_losing_data() -> Result<(), Box<dyn Error>> {
+    let (_directory, path) = create_database_dir()?;
+    create_second_schema(&path)?;
+
+    let upgraded = Database::open_writer(&path)?;
+    upgraded.summarize_minutes(FIRST_MS + MINUTE_MS)?;
+
+    let recording = upgraded.find_latest_recording()?.ok_or("нет записи")?;
+    let report = upgraded
+        .recording_report(recording.id, SECOND_MS)?
+        .ok_or("нет отчёта")?;
+    assert_eq!(report.processes.by_load[0].name, "editor");
+    let range = HistoryRange {
+        from_ms: FIRST_MS,
+        to_ms: FIRST_MS + MINUTE_MS,
+    };
+    let history = upgraded.history_details(range, FIRST_MS + MINUTE_MS)?;
+    let summary = history.summary.ok_or("нет итогов")?;
+    assert_eq!(summary.average.cpu.load_percent, Some(RESTORED_LOAD));
+    assert_eq!(upgraded.list_samples(WHOLE_RANGE)?.len(), 1);
     Ok(())
 }
 

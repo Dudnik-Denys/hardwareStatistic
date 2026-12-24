@@ -1,24 +1,23 @@
-use crate::process::{ProcessSource, ProcessTracker, ProcessUsage};
+use std::rc::Rc;
+
+use crate::process::{ProcessReading, ProcessTracker, ProcessUsage};
 use crate::recording::{EndReason, Recording, RecordingError, RecordingName};
 use crate::sample::Sample;
 use crate::settings::Settings;
-use crate::source::SourceError;
 use crate::storage::{Database, StorageError};
 
 // STRUCTS:
 
 pub(super) struct Recorder {
-    database: Database,
-    process_source: Box<dyn ProcessSource + Send>,
+    database: Rc<Database>,
     tracker: ProcessTracker,
     active: Option<Recording>,
 }
 
 impl Recorder {
-    pub(super) fn new(database: Database, process_source: Box<dyn ProcessSource + Send>) -> Self {
+    pub(super) fn new(database: Rc<Database>) -> Self {
         Self {
             database,
-            process_source,
             tracker: ProcessTracker::default(),
             active: None,
         }
@@ -126,23 +125,26 @@ impl Recorder {
         Ok(self.database.save_settings(settings)?)
     }
 
-    pub(super) fn set_process_baseline(&mut self, now_ms: i64) -> Result<(), SourceError> {
+    pub(super) fn set_process_baseline(
+        &mut self,
+        readings: Option<&[ProcessReading]>,
+        now_ms: i64,
+    ) {
         self.tracker = ProcessTracker::default();
-        let readings = self.process_source.read_processes()?;
-        self.tracker.set_baseline(&readings, now_ms);
-        Ok(())
+        if let Some(readings) = readings {
+            self.tracker.set_baseline(readings, now_ms);
+        }
     }
 
     pub(super) fn measure_processes(
         &mut self,
+        readings: Option<&[ProcessReading]>,
         now_ms: i64,
-    ) -> Result<Vec<ProcessUsage>, SourceError> {
-        if self.active.is_none() {
-            return Ok(Vec::new());
+    ) -> Vec<ProcessUsage> {
+        match readings {
+            Some(readings) if self.active.is_some() => self.tracker.measure_usage(readings, now_ms),
+            _ => Vec::new(),
         }
-
-        let readings = self.process_source.read_processes()?;
-        Ok(self.tracker.measure_usage(&readings, now_ms))
     }
 
     pub(super) fn store_snapshot(

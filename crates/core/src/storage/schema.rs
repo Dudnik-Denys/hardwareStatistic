@@ -4,9 +4,10 @@ use super::StorageError;
 
 // CONSTANTS:
 
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     include_str!("../../migrations/001_create_sample.sql"),
     include_str!("../../migrations/002_create_recording.sql"),
+    include_str!("../../migrations/003_create_history.sql"),
 ];
 const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 

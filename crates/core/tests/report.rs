@@ -9,10 +9,10 @@ use hwstat_core::recording::{EndReason, Recording};
 use hwstat_core::report::RecordingDetails;
 use hwstat_core::sample::{Metrics, Sample};
 use hwstat_core::storage::{Database, TimeRange};
-use rusqlite::Connection;
 use tempfile::TempDir;
 
-use crate::common::{create_database_dir, create_process_usage};
+use crate::common::database::list_process_names;
+use crate::common::{create_database_dir, create_load_sample, create_process_usage};
 
 // TYPES:
 
@@ -48,8 +48,7 @@ impl RecordedDatabase {
     }
 
     fn insert_load(&self, offset_ms: i64, load_percent: f32) -> TestResult {
-        let mut sample = create_empty_sample(offset_ms);
-        sample.metrics.cpu.load_percent = Some(load_percent);
+        let sample = create_load_sample(START_MS + offset_ms, load_percent);
         self.database.insert_sample(&sample)?;
         Ok(())
     }
@@ -75,13 +74,6 @@ impl RecordedDatabase {
     fn read_details(&self, recording_id: i64) -> TestResult<RecordingDetails> {
         let details = self.database.recording_details(recording_id, START_MS)?;
         Ok(details.ok_or("запись не найдена")?)
-    }
-
-    fn list_process_names(&self) -> TestResult<Vec<String>> {
-        let connection = Connection::open(&self.path)?;
-        let mut statement = connection.prepare("SELECT name FROM process ORDER BY name")?;
-        let names = statement.query_map([], |row| row.get(0))?;
-        Ok(names.collect::<rusqlite::Result<_>>()?)
     }
 }
 
@@ -311,7 +303,7 @@ fn deletes_processes_of_one_recording_and_keeps_samples() -> TestResult {
         std::slice::from_ref(&kept)
     );
     assert_eq!(recorded.database.list_samples(WHOLE_RANGE)?.len(), 2);
-    assert_eq!(recorded.list_process_names()?, ["shared"]);
+    assert_eq!(list_process_names(&recorded.path)?, ["shared"]);
     let leaders = recorded.read_details(kept.id)?.report.processes;
     assert_eq!(leaders.by_load[0].name, "shared");
     Ok(())

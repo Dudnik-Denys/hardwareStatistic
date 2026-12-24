@@ -1,3 +1,5 @@
+mod history;
+mod minutes;
 mod recording;
 mod report;
 mod row;
@@ -11,6 +13,7 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, params_from_iter};
 use thiserror::Error;
 
+use crate::history::DataSource;
 use crate::process::ProcessUsage;
 use crate::sample::Sample;
 
@@ -29,12 +32,6 @@ pub enum StorageError {
     #[error("ошибка SQLite: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }
-
-// CONSTANTS:
-
-const INSERT_PROCESS_SAMPLE: &str = "INSERT OR IGNORE INTO process_sample
-    (taken_at_ms, process_id, cpu_load_centipercent, memory_bytes)
-    SELECT ?1, id, ?3, ?4 FROM process WHERE name = ?2";
 
 // STRUCTS:
 
@@ -73,7 +70,7 @@ impl Database {
         let transaction = self.connection.unchecked_transaction()?;
         self.insert_sample(sample)?;
         for usage in processes {
-            self.insert_process_usage(sample.taken_at_ms, usage)?;
+            self.insert_process_usage(DataSource::Detailed, sample.taken_at_ms, usage)?;
         }
         transaction.commit()?;
         Ok(())
@@ -87,6 +84,7 @@ impl Database {
 
     fn insert_process_usage(
         &self,
+        source: DataSource,
         taken_at_ms: i64,
         usage: &ProcessUsage,
     ) -> Result<(), StorageError> {
@@ -94,14 +92,25 @@ impl Database {
             .connection
             .prepare_cached("INSERT OR IGNORE INTO process (name) VALUES (?1)")?;
         name_statement.execute([&usage.name])?;
-        let mut sample_statement = self.connection.prepare_cached(INSERT_PROCESS_SAMPLE)?;
-        sample_statement.execute((
+        let mut usage_statement = self
+            .connection
+            .prepare_cached(&build_usage_insert_query(source))?;
+        usage_statement.execute((
             taken_at_ms,
             &usage.name,
             row::encode_load(usage.load_percent),
             row::encode_bytes(usage.memory_bytes),
         ))?;
         Ok(())
+    }
+}
+
+impl DataSource {
+    fn process_table(self) -> &'static str {
+        match self {
+            Self::Detailed => "process_sample",
+            Self::Minutes => "process_minute",
+        }
     }
 }
 
@@ -117,4 +126,12 @@ fn build_insert_query() -> String {
 fn build_select_query() -> String {
     let columns = row::list_column_names().join(", ");
     format!("SELECT {columns} FROM sample WHERE taken_at_ms BETWEEN ?1 AND ?2 ORDER BY taken_at_ms")
+}
+
+fn build_usage_insert_query(source: DataSource) -> String {
+    let table = source.process_table();
+    format!(
+        "INSERT OR IGNORE INTO {table} (taken_at_ms, process_id, cpu_load_centipercent, memory_bytes)
+         SELECT ?1, id, ?3, ?4 FROM process WHERE name = ?2"
+    )
 }

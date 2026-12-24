@@ -114,9 +114,10 @@ impl Database {
         Ok(())
     }
 
-    fn delete_unused_processes(&self) -> Result<(), StorageError> {
+    pub(super) fn delete_unused_processes(&self) -> Result<(), StorageError> {
         self.connection.execute(
-            "DELETE FROM process WHERE id NOT IN (SELECT process_id FROM process_sample)",
+            "DELETE FROM process
+             WHERE last_minute_ms IS NULL AND id NOT IN (SELECT process_id FROM process_sample)",
             [],
         )?;
         Ok(())

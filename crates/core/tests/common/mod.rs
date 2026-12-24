@@ -1,6 +1,7 @@
 // Каждый тестовый crate берёт только часть общих помощников.
 #![allow(dead_code)]
 
+pub mod database;
 pub mod fakes;
 pub mod rig;
 
@@ -35,6 +36,15 @@ pub fn create_sample(taken_at_ms: i64) -> Sample {
             traffic: create_traffic_metrics(),
             battery: create_battery_metrics(),
         },
+    }
+}
+
+pub fn create_load_sample(taken_at_ms: i64, load_percent: f32) -> Sample {
+    let mut metrics = Metrics::default();
+    metrics.cpu.load_percent = Some(load_percent);
+    Sample {
+        taken_at_ms,
+        metrics,
     }
 }
 

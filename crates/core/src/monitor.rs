@@ -1,4 +1,5 @@
 mod client;
+mod history;
 mod recorder;
 mod sampling;
 mod schedule;

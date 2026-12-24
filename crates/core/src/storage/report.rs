@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use rusqlite::Row;
 
 use crate::constants::{CHART_POINTS_MAX, GAP_INTERVALS, LIVE_INTERVAL, PROCESS_LEADERS};
+use crate::history;
 use crate::recording::Recording;
 use crate::report::{
     MetricsSummary, ProcessLeaders, ProcessSummary, RecordingChart, RecordingDetails,
@@ -11,6 +12,41 @@ use crate::report::{
 use crate::sample::Sample;
 
 use super::{Database, StorageError, TimeRange, row};
+
+// TYPES:
+
+#[derive(Clone, Copy)]
+pub(super) enum Aggregate {
+    Minimum,
+    Average,
+    Maximum,
+}
+
+impl Aggregate {
+    pub(super) const ALL: [Self; 3] = [Self::Minimum, Self::Average, Self::Maximum];
+
+    pub(super) fn minute_kind(self) -> i64 {
+        match self {
+            Self::Minimum => 0,
+            Self::Average => 1,
+            Self::Maximum => 2,
+        }
+    }
+
+    pub(super) fn list_minute_kinds() -> String {
+        Self::ALL
+            .map(|aggregate| aggregate.minute_kind().to_string())
+            .join(", ")
+    }
+
+    pub(super) fn format_column(self, column: &str) -> String {
+        match self {
+            Self::Minimum => format!("MIN({column})"),
+            Self::Average => format_average(column),
+            Self::Maximum => format!("MAX({column})"),
+        }
+    }
+}
 
 // CONSTANTS:
 
@@ -22,16 +58,6 @@ const SUM_MISSED_TIME: &str = "
     ),
     gaps AS (SELECT at_ms - LAG(at_ms) OVER (ORDER BY at_ms) AS gap_ms FROM points)
     SELECT COALESCE(SUM(gap_ms), 0) FROM gaps WHERE gap_ms > ?4";
-
-const SUMMARIZE_PROCESSES: &str = "
-    WITH recorded AS (SELECT * FROM process_sample WHERE taken_at_ms BETWEEN ?1 AND ?2)
-    SELECT
-        process.name,
-        SUM(cpu_load_centipercent) / 100.0 / (SELECT COUNT(DISTINCT taken_at_ms) FROM recorded),
-        MAX(cpu_load_centipercent),
-        MAX(memory_bytes)
-    FROM recorded JOIN process ON process.id = recorded.process_id
-    GROUP BY process.id";
 
 // STRUCTS:
 
@@ -69,7 +95,9 @@ impl Database {
             duration_ms: range.to_ms.saturating_sub(recording.started_at_ms),
             missed_ms: self.sum_missed_time(range, recording.started_at_ms)?,
             summary: self.summarize_metrics(range)?,
-            processes: rank_processes(self.summarize_processes(range)?),
+            processes: rank_processes(
+                self.summarize_processes(history::DataSource::Detailed, range)?,
+            ),
             recording,
         })
     }
@@ -93,8 +121,14 @@ impl Database {
         Ok(summary)
     }
 
-    fn summarize_processes(&self, range: TimeRange) -> Result<Vec<ProcessSummary>, StorageError> {
-        let mut statement = self.connection.prepare(SUMMARIZE_PROCESSES)?;
+    pub(super) fn summarize_processes(
+        &self,
+        source: history::DataSource,
+        range: TimeRange,
+    ) -> Result<Vec<ProcessSummary>, StorageError> {
+        let mut statement = self
+            .connection
+            .prepare(&build_process_summary_query(source))?;
         let rows = statement.query_map([range.from_ms, range.to_ms], decode_process_summary)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -105,19 +139,20 @@ impl Database {
             return Ok(create_chart(live_interval_ms(), self.list_samples(range)?));
         }
 
-        let step_ms = span_ms.saturating_add(CHART_POINTS_MAX - 1) / CHART_POINTS_MAX;
+        let step_ms = history::find_point_step_ms(span_ms);
         Ok(create_chart(
             step_ms,
-            self.list_averaged_samples(range, step_ms)?,
+            self.list_averaged_samples(history::DataSource::Detailed, range, step_ms)?,
         ))
     }
 
-    fn list_averaged_samples(
+    pub(super) fn list_averaged_samples(
         &self,
+        source: history::DataSource,
         range: TimeRange,
         step_ms: i64,
     ) -> Result<Vec<Sample>, StorageError> {
-        let mut statement = self.connection.prepare(&build_average_query())?;
+        let mut statement = self.connection.prepare(&build_average_query(source))?;
         let rows = statement.query_map([range.from_ms, range.to_ms, step_ms], row::decode_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -129,30 +164,61 @@ fn live_interval_ms() -> i64 {
     i64::try_from(LIVE_INTERVAL.as_millis()).unwrap_or(i64::MAX)
 }
 
-fn create_chart(step_ms: i64, samples: Vec<Sample>) -> RecordingChart {
+pub(super) fn create_chart(step_ms: i64, samples: Vec<Sample>) -> RecordingChart {
     RecordingChart {
         gap_ms: step_ms.saturating_mul(i64::from(GAP_INTERVALS)),
         samples,
     }
 }
 
-fn build_summary_query() -> String {
+pub(super) fn build_aggregate_columns(select_value: impl Fn(Aggregate, &str) -> String) -> String {
     let names = row::list_metric_names();
-    let minimums = names.iter().map(|name| format!("MIN({name})"));
-    let averages = names.iter().map(|name| format_average(name));
-    let maximums = names.iter().map(|name| format!("MAX({name})"));
-    let aggregates: Vec<String> = minimums.chain(averages).chain(maximums).collect();
-    let columns = aggregates.join(", ");
+    let columns: Vec<String> = Aggregate::ALL
+        .into_iter()
+        .flat_map(|aggregate| {
+            names
+                .iter()
+                .map(|name| aggregate.format_column(&select_value(aggregate, name)))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    columns.join(", ")
+}
+
+fn build_summary_query() -> String {
+    let columns = build_aggregate_columns(|_, name| name.to_owned());
     format!("SELECT COUNT(*), {columns} FROM sample WHERE taken_at_ms BETWEEN ?1 AND ?2")
 }
 
-fn build_average_query() -> String {
+fn build_average_query(source: history::DataSource) -> String {
     let names = row::list_column_names();
     let averages: Vec<String> = names.iter().map(|name| format_average(name)).collect();
     let columns = averages.join(", ");
+    let rows = match source {
+        history::DataSource::Detailed => "sample WHERE".to_owned(),
+        history::DataSource::Minutes => {
+            let kind = Aggregate::Average.minute_kind();
+            format!("sample_minute WHERE kind = {kind} AND")
+        }
+    };
     format!(
-        "SELECT {columns} FROM sample WHERE taken_at_ms BETWEEN ?1 AND ?2
+        "SELECT {columns} FROM {rows} taken_at_ms BETWEEN ?1 AND ?2
          GROUP BY (taken_at_ms - ?1) / ?3 ORDER BY 1"
+    )
+}
+
+fn build_process_summary_query(source: history::DataSource) -> String {
+    let table = source.process_table();
+    format!(
+        "WITH recorded AS (SELECT * FROM {table} WHERE taken_at_ms BETWEEN ?1 AND ?2)
+         SELECT
+             process.name,
+             SUM(cpu_load_centipercent) / 100.0
+                 / (SELECT COUNT(DISTINCT taken_at_ms) FROM recorded),
+             MAX(cpu_load_centipercent),
+             MAX(memory_bytes)
+         FROM recorded JOIN process ON process.id = recorded.process_id
+         GROUP BY process.id"
     )
 }
 
@@ -160,7 +226,7 @@ fn format_average(column: &str) -> String {
     format!("CAST(ROUND(AVG({column})) AS INTEGER)")
 }
 
-fn decode_summary(row: &Row<'_>) -> rusqlite::Result<Option<MetricsSummary>> {
+pub(super) fn decode_summary(row: &Row<'_>) -> rusqlite::Result<Option<MetricsSummary>> {
     let sample_count: i64 = row.get(0)?;
     if sample_count == 0 {
         return Ok(None);
@@ -185,7 +251,7 @@ fn decode_process_summary(row: &Row<'_>) -> rusqlite::Result<ProcessSummary> {
     })
 }
 
-fn rank_processes(summaries: Vec<ProcessSummary>) -> ProcessLeaders {
+pub(super) fn rank_processes(summaries: Vec<ProcessSummary>) -> ProcessLeaders {
     let loaded = summaries
         .iter()
         .filter(|summary| summary.average_load_percent > 0.0)

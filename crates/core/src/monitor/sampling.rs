@@ -1,13 +1,16 @@
+mod recording;
+
+use std::rc::Rc;
 use std::sync::mpsc;
 
 use crate::clock::Clock;
-use crate::recording::{Recording, RecordingError, RecordingName};
+use crate::process::{ProcessReading, ProcessSource};
 use crate::sample::Sample;
 use crate::source::MetricSource;
-use crate::storage::StorageError;
 
 use super::MonitorDeps;
-use super::client::{MonitorCommand, MonitorPublisher, RecordingCommand, SharedState};
+use super::client::{MonitorCommand, MonitorPublisher, SharedState};
+use super::history::HistoryKeeper;
 use super::recorder::Recorder;
 use super::schedule::SampleSchedule;
 
@@ -15,18 +18,23 @@ use super::schedule::SampleSchedule;
 
 pub(super) struct SamplingLoop {
     source: Box<dyn MetricSource>,
+    process_source: Box<dyn ProcessSource + Send>,
     clock: Box<dyn Clock>,
     recorder: Recorder,
+    history: HistoryKeeper,
     publisher: MonitorPublisher,
     schedule: SampleSchedule,
 }
 
 impl SamplingLoop {
     pub(super) fn new(deps: MonitorDeps, state: SharedState) -> Self {
+        let database = Rc::new(deps.database);
         Self {
             source: (deps.source_factory)(),
+            process_source: deps.process_source,
             clock: deps.clock,
-            recorder: Recorder::new(deps.database, deps.process_source),
+            recorder: Recorder::new(Rc::clone(&database)),
+            history: HistoryKeeper::new(database),
             publisher: MonitorPublisher::new(state, deps.listener),
             schedule: SampleSchedule::default(),
         }
@@ -47,70 +55,6 @@ impl SamplingLoop {
         self.finish_on_quit();
     }
 
-    fn handle_command(&mut self, command: RecordingCommand) {
-        match command {
-            RecordingCommand::Start { name, reply } => {
-                let _ = reply.send(self.start_recording(name));
-            }
-            RecordingCommand::Stop { reply } => {
-                let _ = reply.send(self.stop_recording());
-            }
-            RecordingCommand::Rename {
-                recording_id,
-                name,
-                reply,
-            } => {
-                let _ = reply.send(self.rename_recording(recording_id, name));
-            }
-            RecordingCommand::Delete {
-                recording_id,
-                reply,
-            } => {
-                let _ = reply.send(self.recorder.delete_recording(recording_id));
-            }
-            RecordingCommand::SaveSettings { settings, reply } => {
-                let saved = self.recorder.save_settings(&settings);
-                self.finish_expired(self.clock.now_ms());
-                let _ = reply.send(saved);
-            }
-        }
-    }
-
-    fn start_recording(
-        &mut self,
-        name: Option<RecordingName>,
-    ) -> Result<Recording, RecordingError> {
-        self.recorder.ensure_no_active_recording()?;
-
-        let now_ms = self.clock.now_ms();
-        let _ = self.source.read_metrics();
-        self.reset_process_baseline(now_ms);
-        let recording = self.recorder.start_recording(name.as_ref(), now_ms)?;
-        self.publish_recording();
-        self.schedule.mark_read(now_ms);
-        Ok(recording)
-    }
-
-    fn stop_recording(&mut self) -> Result<Recording, RecordingError> {
-        let recording = self.recorder.stop_recording(self.clock.now_ms())?;
-        self.publish_recording();
-        Ok(recording)
-    }
-
-    fn rename_recording(
-        &mut self,
-        recording_id: i64,
-        name: Option<RecordingName>,
-    ) -> Result<Recording, RecordingError> {
-        let renamed = self
-            .recorder
-            .rename_recording(recording_id, name.as_ref())?;
-        if renamed.is_active() {
-            self.publish_recording();
-        }
-        Ok(renamed)
-    }
-
     fn take_sample(&mut self) {
         let now_ms = self.clock.now_ms();
         let is_stale = self.schedule.is_after_gap(now_ms);
@@ -118,8 +62,8 @@ impl SamplingLoop {
         self.schedule.mark_read(now_ms);
         let reading = self.source.read_metrics();
 
-        if is_stale && self.recorder.active_recording().is_some() {
-            self.reset_process_baseline(now_ms);
+        if is_stale {
+            self.discard_process_baselines(now_ms);
         }
 
         match reading {
@@ -133,47 +77,52 @@ impl SamplingLoop {
     }
 
     fn publish_sample(&mut self, sample: Sample) {
-        let measured = self.recorder.measure_processes(sample.taken_at_ms);
-        let processes = measured.unwrap_or_else(|error| {
-            self.publisher.report_processes_failure(error);
-            Vec::new()
-        });
+        let now_ms = sample.taken_at_ms;
+        let is_new_minute = self.history.is_new_minute(now_ms);
+        let needs_processes = is_new_minute || self.recorder.active_recording().is_some();
+        let readings = needs_processes.then(|| self.read_processes()).flatten();
+
+        self.store_sample(sample, readings.as_deref());
+        if is_new_minute {
+            self.close_minute(now_ms, readings.as_deref());
+        }
+    }
+
+    fn store_sample(&mut self, sample: Sample, readings: Option<&[ProcessReading]>) {
+        let processes = self
+            .recorder
+            .measure_processes(readings, sample.taken_at_ms);
         let stored = self.recorder.store_snapshot(&sample, &processes);
         self.publisher.publish_sample(sample, stored);
     }
 
+    fn close_minute(&mut self, now_ms: i64, readings: Option<&[ProcessReading]>) {
+        if let Err(error) = self.history.close_minute(now_ms, readings) {
+            self.publisher.report_storage_failure(error);
+        }
+    }
+
+    fn discard_process_baselines(&mut self, now_ms: i64) {
+        self.history.reset_process_baseline();
+        if self.recorder.active_recording().is_some() {
+            self.reset_process_baseline(now_ms);
+        }
+    }
+
     fn reset_process_baseline(&mut self, now_ms: i64) {
-        if let Err(error) = self.recorder.set_process_baseline(now_ms) {
-            self.publisher.report_processes_failure(error);
+        let readings = self.read_processes();
+        self.recorder
+            .set_process_baseline(readings.as_deref(), now_ms);
+    }
+
+    fn read_processes(&mut self) -> Option<Vec<ProcessReading>> {
+        match self.process_source.read_processes() {
+            Ok(readings) => Some(readings),
+            Err(error) => {
+                self.history.reset_process_baseline();
+                self.publisher.report_processes_failure(error);
+                None
+            }
         }
-    }
-
-    fn close_interrupted(&mut self) {
-        let finished = self.recorder.close_interrupted(self.clock.now_ms());
-        self.publish_finished_recording(finished);
-    }
-
-    fn finish_expired(&mut self, now_ms: i64) {
-        let finished = self.recorder.finish_expired(now_ms);
-        self.publish_finished_recording(finished);
-    }
-
-    fn finish_on_quit(&mut self) {
-        let finished = self.recorder.finish_on_quit(self.clock.now_ms());
-        self.publish_finished_recording(finished);
-    }
-
-    fn publish_finished_recording(&mut self, finished: Result<Option<Recording>, StorageError>) {
-        match finished {
-            Ok(Some(_)) => self.publish_recording(),
-            Ok(None) => {}
-            Err(error) => self.publisher.report_storage_failure(error),
-        }
-    }
-
-    fn publish_recording(&mut self) {
-        let active = self.recorder.active_recording().cloned();
-        self.schedule.set_recording(active.is_some());
-        self.publisher.publish_recording(active);
     }
 }

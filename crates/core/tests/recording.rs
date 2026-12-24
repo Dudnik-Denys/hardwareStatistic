@@ -99,11 +99,13 @@ fn rejects_a_second_start_and_a_stop_without_recording() -> RigResult {
 }
 
 #[test]
-fn reads_processes_only_while_recording() -> RigResult {
+fn reads_processes_within_a_minute_only_while_recording() -> RigResult {
     let (_directory, path) = create_database_dir()?;
     let rig = RecordingRig::start(&path)?;
+    let first_count = rig.processes.read_count();
     rig.tick_after(BACKGROUND_MS)?;
-    assert_eq!(rig.processes.read_count(), 0);
+    assert_eq!(first_count, 1);
+    assert_eq!(rig.processes.read_count(), first_count);
 
     rig.client.start_recording(None)?;
     rig.tick_after(LIVE_MS)?;
@@ -111,7 +113,7 @@ fn reads_processes_only_while_recording() -> RigResult {
     let recorded_count = rig.processes.read_count();
     rig.tick_after(BACKGROUND_MS)?;
 
-    assert!(recorded_count >= 2);
+    assert!(recorded_count >= first_count + 2);
     assert_eq!(rig.processes.read_count(), recorded_count);
     Ok(())
 }

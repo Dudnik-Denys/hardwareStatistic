@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::{Arc, atomic, mpsc};
 use std::time::Duration;
 
+use hwstat_core::constants::{GAP_INTERVALS, LIVE_INTERVAL};
 use hwstat_core::monitor::{Monitor, MonitorClient, MonitorDeps, MonitorEvent};
 use hwstat_core::recording::{Recording, RecordingError};
 use hwstat_core::storage::Database;
@@ -15,6 +16,7 @@ pub type RigResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 // CONSTANTS:
 
 pub const START_MS: i64 = 1_800_000_000_000;
+const STEADY_STEP_MS: i64 = LIVE_INTERVAL.as_millis() as i64 * GAP_INTERVALS as i64;
 const FROZEN_STEP_MS: i64 = 0;
 const UNKNOWN_RECORDING_ID: i64 = i64::MAX;
 const EVENT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -74,6 +76,15 @@ impl RecordingRig {
         drop(self.monitor.watch_live());
         self.wait_for_read(now_ms)?;
         Ok(now_ms)
+    }
+
+    pub fn tick_through(&self, duration_ms: i64) -> RigResult {
+        let _viewer = self.monitor.watch_live();
+
+        for _ in 0..duration_ms / STEADY_STEP_MS {
+            self.tick_after(STEADY_STEP_MS)?;
+        }
+        Ok(())
     }
 
     pub fn wait_for_recording_change(&self) -> RigResult<Option<Recording>> {
