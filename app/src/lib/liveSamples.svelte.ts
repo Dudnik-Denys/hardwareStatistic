@@ -1,5 +1,5 @@
 import type { Sample } from '../bindings/Sample';
-import { describeError, listRecentSamples, subscribeSamples } from './api';
+import { describeError, listRecentSamples, releaseSubscription, subscribeSamples } from './api';
 import { ChartConst } from './constants';
 
 // CLASSES:
@@ -11,12 +11,7 @@ export class LiveSamples {
 	connect(): () => void {
 		const subscription = subscribeSamples((sample) => this.addSamples([sample]));
 		void this.loadRecentAfter(subscription);
-		return () => {
-			void subscription.then(
-				(unsubscribe) => unsubscribe(),
-				() => undefined,
-			);
-		};
+		return () => releaseSubscription(subscription);
 	}
 
 	private async loadRecentAfter(subscription: Promise<unknown>): Promise<void> {

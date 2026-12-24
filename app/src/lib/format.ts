@@ -1,10 +1,15 @@
 import type { BatteryMetrics } from '../bindings/BatteryMetrics';
 import type { CpuMetrics } from '../bindings/CpuMetrics';
+import type { EndReason } from '../bindings/EndReason';
 import type { GpuMetrics } from '../bindings/GpuMetrics';
 import type { MemoryMetrics } from '../bindings/MemoryMetrics';
 import type { Metrics } from '../bindings/Metrics';
+import type { MetricsSummary } from '../bindings/MetricsSummary';
 import type { PowerMetrics } from '../bindings/PowerMetrics';
+import type { ProcessSummary } from '../bindings/ProcessSummary';
+import type { Recording } from '../bindings/Recording';
 import type { TrafficMetrics } from '../bindings/TrafficMetrics';
+import { MS_PER_SECOND } from './constants';
 
 // TYPES:
 
@@ -18,7 +23,19 @@ export interface MetricCardView {
 	rows: MetricRow[];
 }
 
+export interface TableRow {
+	name: string;
+	values: string[];
+}
+
+export interface TableGroup {
+	title: string;
+	rows: TableRow[];
+}
+
 type DraftRow = [name: string, value: string | null];
+
+type DraftGroup = [title: string, rows: DraftRow[]];
 
 // CONSTANTS:
 
@@ -26,6 +43,8 @@ const LOCALE = 'ru';
 const KILOBYTE = 1024;
 const MEGABYTE = 1024 * KILOBYTE;
 const GIGABYTE = 1024 * MEGABYTE;
+const SECONDS_PER_MINUTE = 60;
+const MINUTES_PER_HOUR = 60;
 
 const WHOLE_NUMBER = new Intl.NumberFormat(LOCALE, {
 	maximumFractionDigits: 0,
@@ -41,21 +60,60 @@ const CLOCK_TIME = new Intl.DateTimeFormat(LOCALE, {
 	minute: '2-digit',
 	second: '2-digit',
 });
+const DAY_MONTH = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'long' });
+const HOUR_MINUTE = new Intl.DateTimeFormat(LOCALE, { hour: '2-digit', minute: '2-digit' });
+
+const END_REASON_TEXTS: Record<EndReason, string | null> = {
+	stopped: null,
+	time_limit: 'остановлена автоматически',
+	app_quit: 'завершена при выходе из приложения',
+	interrupted: 'прервана: приложение закрылось неожиданно',
+};
 
 // FUNCTIONS:
 
 export function listMetricCards(metrics: Metrics): MetricCardView[] {
-	const groups: [title: string, rows: DraftRow[]][] = [
-		['Процессор', listCpuRows(metrics.cpu)],
-		['Графика', listGpuRows(metrics.gpu)],
-		['Память', listMemoryRows(metrics.memory)],
-		['Мощность', listPowerRows(metrics.power)],
-		['Диск и сеть', listTrafficRows(metrics.traffic)],
-		['Батарея', listBatteryRows(metrics.battery)],
-	];
-	return groups
+	return listMetricGroups(metrics)
 		.map(([title, rows]) => ({ title, rows: keepPresentRows(rows) }))
 		.filter((card) => card.rows.length > 0);
+}
+
+export function listSummaryGroups(summary: MetricsSummary): TableGroup[] {
+	const minimums = listMetricGroups(omitConstantMetrics(summary.minimum));
+	const averages = listMetricGroups(omitConstantMetrics(summary.average));
+	const maximums = listMetricGroups(omitConstantMetrics(summary.maximum));
+	return minimums
+		.map(([title, rows], groupIndex) => ({
+			title,
+			rows: joinPresentRows([
+				rows,
+				averages[groupIndex]?.[1] ?? [],
+				maximums[groupIndex]?.[1] ?? [],
+			]),
+		}))
+		.filter((group) => group.rows.length > 0);
+}
+
+export function listLoadLeaderRows(leaders: ProcessSummary[]): TableRow[] {
+	return leaders.map((leader) => ({
+		name: leader.name,
+		values: [formatPercent(leader.average_load_percent), formatPercent(leader.peak_load_percent)],
+	}));
+}
+
+export function listMemoryLeaderRows(leaders: ProcessSummary[]): TableRow[] {
+	return leaders.map((leader) => ({
+		name: leader.name,
+		values: [formatBytes(leader.peak_memory_bytes)],
+	}));
+}
+
+export function nameRecording(recording: Recording): string {
+	return recording.name ?? formatMoment(recording.started_at_ms);
+}
+
+export function describeEndReason(reason: EndReason | null): string | null {
+	return reason === null ? null : END_REASON_TEXTS[reason];
 }
 
 export function formatPercent(percent: number): string {
@@ -70,8 +128,57 @@ export function formatClockTime(timeMs: number): string {
 	return CLOCK_TIME.format(timeMs);
 }
 
+export function formatMoment(timeMs: number): string {
+	const year = new Date(timeMs).getFullYear();
+	return `${DAY_MONTH.format(timeMs)} ${year}, ${HOUR_MINUTE.format(timeMs)}`;
+}
+
+export function formatDuration(durationMs: number): string {
+	const seconds = Math.floor(Math.max(durationMs, 0) / MS_PER_SECOND);
+	const totalMinutes = Math.floor(seconds / SECONDS_PER_MINUTE);
+	const hours = Math.floor(totalMinutes / MINUTES_PER_HOUR);
+	const minutes = totalMinutes % MINUTES_PER_HOUR;
+
+	if (totalMinutes === 0) {
+		return `${seconds} с`;
+	}
+
+	if (hours === 0) {
+		return `${minutes} мин`;
+	}
+
+	return minutes === 0 ? `${hours} ч` : `${hours} ч ${minutes} мин`;
+}
+
 export function formatOptional<T>(value: T | null, format: (value: T) => string): string | null {
 	return value === null ? null : format(value);
+}
+
+function listMetricGroups(metrics: Metrics): DraftGroup[] {
+	return [
+		['Процессор', listCpuRows(metrics.cpu)],
+		['Графика', listGpuRows(metrics.gpu)],
+		['Память', listMemoryRows(metrics.memory)],
+		['Мощность', listPowerRows(metrics.power)],
+		['Диск и сеть', listTrafficRows(metrics.traffic)],
+		['Батарея', listBatteryRows(metrics.battery)],
+	];
+}
+
+function omitConstantMetrics(metrics: Metrics): Metrics {
+	return {
+		...metrics,
+		memory: { ...metrics.memory, total_bytes: null },
+		battery: { ...metrics.battery, is_charging: null, is_plugged: null },
+	};
+}
+
+function joinPresentRows([first, ...others]: [DraftRow[], ...DraftRow[][]]): TableRow[] {
+	return first.flatMap(([name, value], rowIndex) => {
+		const values = [value, ...others.map((rows) => rows[rowIndex]?.[1] ?? null)];
+		const present = values.filter((cell) => cell !== null);
+		return present.length === values.length ? [{ name, values: present }] : [];
+	});
 }
 
 function listCpuRows(cpu: CpuMetrics): DraftRow[] {

@@ -1,21 +1,21 @@
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hwstat_core::clock::SystemClock;
 use hwstat_core::ipc::IpcError;
-use hwstat_core::ipc::protocol::{Request, RequestHandler, Response};
 use hwstat_core::ipc::server::IpcServer;
-use hwstat_core::monitor::{Monitor, MonitorClient, MonitorDeps, MonitorEvent};
+use hwstat_core::monitor::{Monitor, MonitorDeps, MonitorEvent};
 use hwstat_core::paths::{AppPaths, PathError};
-use hwstat_core::recording::{Recording, RecordingError, RecordingName};
 use hwstat_core::sources::macos::MacmonSource;
 use hwstat_core::sources::ps::PsSource;
 use hwstat_core::storage::{Database, StorageError};
 use tauri::{ActivationPolicy, AppHandle, Manager, RunEvent};
 use thiserror::Error;
 
+use crate::commands::recordings;
+use crate::requests::{ClientSlot, create_request_handler};
 use crate::{commands, tray, window};
 
 // TYPES:
@@ -37,9 +37,24 @@ pub(crate) enum StartupError {
 pub(crate) struct AppState {
     pub(crate) monitor: Monitor,
     pub(crate) database_path: PathBuf,
+    requested_recording: Mutex<Option<i64>>,
 }
 
-type ClientSlot = Arc<OnceLock<MonitorClient>>;
+impl AppState {
+    pub(crate) fn request_recording(&self, recording_id: i64) {
+        *self
+            .requested_recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(recording_id);
+    }
+
+    pub(crate) fn take_requested_recording(&self) -> Option<i64> {
+        self.requested_recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
 
 struct ServiceDeps {
     database: Database,
@@ -72,48 +87,21 @@ pub(crate) fn report_startup_failure(error: &StartupError) {
     eprintln!("Ошибка запуска hwstat: {error}");
 }
 
-fn create_request_handler(client_slot: ClientSlot) -> RequestHandler {
-    Box::new(move |request| answer_app_request(client_slot.get(), request))
-}
-
-fn answer_app_request(client: Option<&MonitorClient>, request: Request) -> Response {
-    match request {
-        Request::LatestSample => Response::LatestSample {
-            sample: client.and_then(MonitorClient::latest_sample),
-        },
-        Request::StartRecording { name } => start_named_recording(client, name.as_deref())
-            .map_or_else(reject_recording, |recording| Response::RecordingStarted {
-                recording,
-            }),
-        Request::StopRecording => require_client(client)
-            .and_then(MonitorClient::stop_recording)
-            .map_or_else(reject_recording, |recording| Response::RecordingStopped {
-                recording,
-            }),
-    }
-}
-
-fn start_named_recording(
-    client: Option<&MonitorClient>,
-    name: Option<&str>,
-) -> Result<Recording, RecordingError> {
-    let name = name.map(RecordingName::parse).transpose()?.flatten();
-    require_client(client)?.start_recording(name)
-}
-
-fn require_client(client: Option<&MonitorClient>) -> Result<&MonitorClient, RecordingError> {
-    client.ok_or(RecordingError::NoReply)
-}
-
-fn reject_recording(error: RecordingError) -> Response {
-    Response::RecordingRejected { error }
-}
-
 fn run_event_loop(deps: ServiceDeps) -> Result<ExitCode, StartupError> {
     let mut app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             commands::list_recent_samples,
-            commands::latest_sample
+            commands::latest_sample,
+            recordings::list_recordings,
+            recordings::recording_details,
+            recordings::active_recording,
+            recordings::start_recording,
+            recordings::stop_recording,
+            recordings::rename_recording,
+            recordings::delete_recording,
+            recordings::read_settings,
+            recordings::save_settings,
+            recordings::take_requested_recording
         ])
         .setup(move |app| {
             if let Err(error) = start_services(app.handle(), deps) {
@@ -134,6 +122,7 @@ fn start_services(app: &AppHandle, deps: ServiceDeps) -> tauri::Result<()> {
     app.manage(AppState {
         monitor,
         database_path: deps.database_path,
+        requested_recording: Mutex::default(),
     });
     tray::create_tray(app)
 }
@@ -151,7 +140,7 @@ fn start_monitor(app: AppHandle, database: Database) -> Monitor {
 fn forward_event(app: &AppHandle, event: MonitorEvent) {
     let main_app = app.clone();
     if let Err(error) = app.run_on_main_thread(move || present_event(&main_app, event)) {
-        eprintln!("Не удалось передать замер приложению: {error}");
+        eprintln!("Не удалось передать событие приложению: {error}");
     }
 }
 
@@ -169,13 +158,14 @@ fn present_event(app: &AppHandle, event: MonitorEvent) {
             Ok(())
         }
         MonitorEvent::StorageFailed(error) => {
-            eprintln!("Ошибка записи замера: {error}");
+            eprintln!("Ошибка базы: {error}");
             Ok(())
         }
-        MonitorEvent::RecordingChanged(_) => Ok(()),
+        MonitorEvent::RecordingChanged(active) => tray::show_recording(app, active.as_ref())
+            .and_then(|()| window::send_recording(app, active.as_ref())),
     };
     if let Err(error) = outcome {
-        eprintln!("Не удалось показать замер: {error}");
+        eprintln!("Не удалось обновить интерфейс: {error}");
     }
 }
 
@@ -184,7 +174,14 @@ fn handle_run_event(app: &AppHandle, event: RunEvent) {
         RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
-        RunEvent::Reopen { .. } => window::open_or_report(app),
+        RunEvent::Reopen { .. } => window::open_window_or_log(app),
+        RunEvent::Exit => shut_down_monitor(app),
         _ => {}
+    }
+}
+
+fn shut_down_monitor(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.monitor.shutdown();
     }
 }

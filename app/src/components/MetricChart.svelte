@@ -3,12 +3,15 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 
 import type { Sample } from '../bindings/Sample';
-import { ChartConst } from '../lib/constants';
+import { ChartConst, MS_PER_SECOND } from '../lib/constants';
 import { formatClockTime, formatOptional, formatPercent, formatTemperature } from '../lib/format';
 
 interface Props {
 	samples: Sample[];
+	gapMs: number;
 }
+
+type ChartPoint = [timeMs: number, sample: Sample | null];
 
 interface LineStyle {
 	label: string;
@@ -18,7 +21,6 @@ interface LineStyle {
 	read: (sample: Sample) => number | null;
 }
 
-const MS_PER_SECOND = 1000;
 const PERCENT_SCALE = 'percent';
 const TEMPERATURE_SCALE = 'celsius';
 const RIGHT_SIDE = 1;
@@ -47,7 +49,7 @@ const LINES: LineStyle[] = [
 	},
 ];
 
-let { samples }: Props = $props();
+let { samples, gapMs }: Props = $props();
 let container: HTMLDivElement | undefined = $state();
 let chart: uPlot | undefined = $state.raw();
 
@@ -58,7 +60,7 @@ $effect(() => {
 });
 
 $effect(() => {
-	chart?.setData(buildData(samples));
+	chart?.setData(buildData(insertGaps(samples, gapMs)));
 	chart?.setLegend({}, false);
 });
 
@@ -74,9 +76,21 @@ function mountChart(element: HTMLElement): () => void {
 	};
 }
 
-function buildData(points: Sample[]): uPlot.AlignedData {
-	const times = points.map((sample) => sample.taken_at_ms / MS_PER_SECOND);
-	return [times, ...LINES.map((line) => points.map((sample) => line.read(sample)))];
+function insertGaps(points: Sample[], longestStepMs: number): ChartPoint[] {
+	return points.flatMap((sample, index): ChartPoint[] => {
+		const point: ChartPoint = [sample.taken_at_ms, sample];
+		const previousMs = points[index - 1]?.taken_at_ms;
+		const isAfterGap = previousMs !== undefined && sample.taken_at_ms - previousMs > longestStepMs;
+		return isAfterGap ? [[(previousMs + sample.taken_at_ms) / 2, null], point] : [point];
+	});
+}
+
+function buildData(points: ChartPoint[]): uPlot.AlignedData {
+	const times = points.map(([timeMs]) => timeMs / MS_PER_SECOND);
+	const lines = LINES.map((line) =>
+		points.map(([, sample]) => (sample === null ? null : line.read(sample))),
+	);
+	return [times, ...lines];
 }
 
 function buildOptions(element: HTMLElement): uPlot.Options {
@@ -106,11 +120,23 @@ function buildSeries(element: HTMLElement, line: LineStyle): uPlot.Series {
 		label: line.label,
 		scale: line.scale,
 		width: ChartConst.LINE_WIDTH,
-		points: { show: false },
+		points: { show: false, filter: listIsolatedPoints },
 		stroke: () => readColor(element, line.colorName),
 		value: (plot, value: number | null, seriesIndex) =>
 			formatOptional(pickShownValue(plot, value, seriesIndex), line.format) ?? NO_VALUE,
 	};
+}
+
+function listIsolatedPoints(plot: uPlot, seriesIndex: number): number[] {
+	const values = plot.data[seriesIndex] ?? [];
+	return Array.from(values.keys()).filter(
+		(index) =>
+			isPresent(values[index]) && !isPresent(values[index - 1]) && !isPresent(values[index + 1]),
+	);
+}
+
+function isPresent(value: number | null | undefined): boolean {
+	return typeof value === 'number';
 }
 
 function pickShownValue(plot: uPlot, hovered: number | null, seriesIndex: number): number | null {

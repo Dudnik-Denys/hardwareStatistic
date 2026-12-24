@@ -1,5 +1,8 @@
+pub(crate) mod recordings;
+
 use hwstat_core::clock::{Clock, SystemClock};
 use hwstat_core::constants::RECENT_PERIOD;
+use hwstat_core::recording::RecordingError;
 use hwstat_core::sample::Sample;
 use hwstat_core::storage::{Database, StorageError, TimeRange};
 use serde::Serialize;
@@ -14,6 +17,7 @@ use crate::startup::AppState;
 pub(crate) enum CommandErrorKind {
     SchemaMismatch,
     Storage,
+    Recording,
 }
 
 #[derive(Debug, Serialize)]
@@ -30,7 +34,16 @@ impl From<StorageError> for CommandError {
         };
         Self {
             kind,
-            message: format!("Не удалось прочитать историю: {error}"),
+            message: format!("Не удалось прочитать базу: {error}"),
+        }
+    }
+}
+
+impl From<RecordingError> for CommandError {
+    fn from(error: RecordingError) -> Self {
+        Self {
+            kind: CommandErrorKind::Recording,
+            message: format!("Ошибка: {error}"),
         }
     }
 }

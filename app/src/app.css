@@ -6,6 +6,8 @@
 	--color-text-muted: #6e6e73;
 	--color-border: #dcdce0;
 	--color-error: #c5221f;
+	--color-accent: #0a6cff;
+	--color-recording: #d70015;
 	--color-cpu-load: #0a6cff;
 	--color-gpu-load: #1f8f4e;
 	--color-cpu-temperature: #d9480f;
@@ -21,6 +23,8 @@
 		--color-text-muted: #a1a1a6;
 		--color-border: #3d3d41;
 		--color-error: #ff6b66;
+		--color-accent: #4c9bff;
+		--color-recording: #ff453a;
 		--color-cpu-load: #4c9bff;
 		--color-gpu-load: #43c278;
 		--color-cpu-temperature: #ff8a4c;

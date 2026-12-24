@@ -1,32 +1,53 @@
 <script lang="ts">
-import LiveChart from './components/LiveChart.svelte';
-import MetricCard from './components/MetricCard.svelte';
-import { listMetricCards } from './lib/format';
+import LiveView from './components/LiveView.svelte';
+import RecordingControls from './components/RecordingControls.svelte';
+import RecordingsView from './components/RecordingsView.svelte';
+import SettingsView from './components/SettingsView.svelte';
+import { AppTab } from './lib/constants';
 import { LiveSamples } from './lib/liveSamples.svelte';
+import { connectRecordings, RecordingControl, RecordingLibrary } from './lib/recordings.svelte';
 
-const WAITING_TEXT = 'Жду первый замер…';
+const TABS = [
+	{ tab: AppTab.Live, title: 'Сейчас' },
+	{ tab: AppTab.Recordings, title: 'Записи' },
+	{ tab: AppTab.Settings, title: 'Настройки' },
+];
 
 const liveSamples = new LiveSamples();
-const latestSample = $derived(liveSamples.samples.at(-1));
-const cards = $derived(latestSample ? listMetricCards(latestSample.metrics) : []);
+const library = new RecordingLibrary();
+const control = new RecordingControl(library);
+let activeTab = $state<AppTab>(AppTab.Live);
 
 $effect(() => liveSamples.connect());
+$effect(() => connectRecordings({ control, library, openReport }));
+
+function openReport(recordingId: number): void {
+	activeTab = AppTab.Recordings;
+	void library.select(recordingId);
+}
 </script>
 
 <main>
-	{#if liveSamples.errorText}
-		<p class="error">{liveSamples.errorText}</p>
-	{/if}
+	<RecordingControls {control} onStopped={openReport} />
 
-	{#if latestSample}
-		<div class="cards">
-			{#each cards as card (card.title)}
-				<MetricCard title={card.title} rows={card.rows} />
-			{/each}
-		</div>
-		<LiveChart samples={liveSamples.samples} />
-	{:else if !liveSamples.errorText}
-		<p class="waiting">{WAITING_TEXT}</p>
+	<nav>
+		{#each TABS as item (item.tab)}
+			<button
+				type="button"
+				aria-current={item.tab === activeTab ? 'page' : undefined}
+				onclick={() => (activeTab = item.tab)}
+			>
+				{item.title}
+			</button>
+		{/each}
+	</nav>
+
+	{#if activeTab === AppTab.Live}
+		<LiveView samples={liveSamples.samples} errorText={liveSamples.errorText} />
+	{:else if activeTab === AppTab.Recordings}
+		<RecordingsView {library} {control} />
+	{:else}
+		<SettingsView />
 	{/if}
 </main>
 
@@ -40,21 +61,23 @@ main {
 	padding: 0.75rem;
 }
 
-p {
-	margin: 0;
+nav {
+	display: flex;
+	gap: 0.25rem;
+	border-bottom: 1px solid var(--color-border);
 }
 
-.cards {
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 0.75rem;
-}
-
-.error {
-	color: var(--color-error);
-}
-
-.waiting {
+button {
+	padding: 0.25rem 0.75rem;
+	font: inherit;
 	color: var(--color-text-muted);
+	background: none;
+	border: none;
+	border-bottom: 2px solid transparent;
+}
+
+button[aria-current="page"] {
+	color: var(--color-text);
+	border-bottom-color: var(--color-accent);
 }
 </style>

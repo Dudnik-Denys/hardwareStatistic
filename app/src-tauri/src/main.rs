@@ -1,4 +1,5 @@
 mod commands;
+mod requests;
 mod startup;
 mod tray;
 mod window;
