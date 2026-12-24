@@ -1,7 +1,14 @@
+// Каждый тестовый crate берёт только часть общих помощников.
+#![allow(dead_code)]
+
+pub mod fakes;
+pub mod rig;
+
 use std::io;
 use std::path::PathBuf;
 
 use hwstat_core::paths::AppPaths;
+use hwstat_core::process::ProcessUsage;
 use hwstat_core::sample::{
     BatteryMetrics, CpuMetrics, GpuMetrics, MemoryMetrics, Metrics, PowerMetrics, Sample,
     TrafficMetrics,
@@ -27,6 +34,14 @@ pub fn create_sample(taken_at_ms: i64) -> Sample {
             traffic: create_traffic_metrics(),
             battery: create_battery_metrics(),
         },
+    }
+}
+
+pub fn create_process_usage(name: &str, load_percent: f32) -> ProcessUsage {
+    ProcessUsage {
+        name: name.to_owned(),
+        load_percent,
+        memory_bytes: 268_435_456,
     }
 }
 

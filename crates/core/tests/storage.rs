@@ -2,6 +2,8 @@ mod common;
 
 use std::error::Error;
 
+use hwstat_core::recording::{EndReason, RecordingName};
+use hwstat_core::settings::{AutoStop, Settings};
 use hwstat_core::storage::{Database, StorageError, TimeRange};
 use rusqlite::Connection;
 
@@ -13,8 +15,12 @@ const FIRST_MS: i64 = 1_800_000_000_000;
 const SECOND_MS: i64 = FIRST_MS + 1000;
 const THIRD_MS: i64 = FIRST_MS + 2000;
 const FOURTH_MS: i64 = FIRST_MS + 3000;
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
+const FIRST_VERSION: i64 = 1;
 const NEWER_VERSION: i64 = 99;
+const STORED_LOAD: i64 = 4250;
+const RESTORED_LOAD: f32 = 42.5;
+const AUTO_STOP_HOURS: u32 = 3;
 const WHOLE_RANGE: TimeRange = TimeRange {
     from_ms: 0,
     to_ms: i64::MAX,
@@ -130,5 +136,86 @@ fn reads_committed_samples_while_a_write_is_open() -> Result<(), Box<dyn Error>>
 
     other_writer.execute_batch("COMMIT")?;
     assert_eq!(reader.list_samples(WHOLE_RANGE)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn upgrades_the_first_schema_without_losing_samples() -> Result<(), Box<dyn Error>> {
+    let (_directory, path) = create_database_dir()?;
+    // Прямое создание БД: схему прежней версии через публичный API не получить.
+    let old = Connection::open(&path)?;
+    old.execute_batch(include_str!("../migrations/001_create_sample.sql"))?;
+    old.pragma_update(None, "user_version", FIRST_VERSION)?;
+    old.execute(
+        "INSERT INTO sample (taken_at_ms, cpu_load_centipercent) VALUES (?1, ?2)",
+        [FIRST_MS, STORED_LOAD],
+    )?;
+    drop(old);
+
+    let upgraded = Database::open_writer(&path)?;
+
+    let samples = upgraded.list_samples(WHOLE_RANGE)?;
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].metrics.cpu.load_percent, Some(RESTORED_LOAD));
+    assert_eq!(upgraded.list_recordings()?, []);
+    assert!(Database::open_reader(&path).is_ok());
+    Ok(())
+}
+
+#[test]
+fn reads_default_settings_until_they_are_saved() -> Result<(), Box<dyn Error>> {
+    let (_directory, path) = create_database_dir()?;
+    let writer = Database::open_writer(&path)?;
+    assert_eq!(writer.read_settings()?, Settings::default());
+    let changed = Settings {
+        auto_stop: AutoStop {
+            is_enabled: false,
+            hours: AUTO_STOP_HOURS,
+        },
+    };
+
+    writer.save_settings(&Settings::default())?;
+    writer.save_settings(&changed)?;
+
+    assert_eq!(Database::open_reader(&path)?.read_settings()?, changed);
+    Ok(())
+}
+
+#[test]
+fn lists_recordings_newest_first() -> Result<(), Box<dyn Error>> {
+    let (_directory, path) = create_database_dir()?;
+    let writer = Database::open_writer(&path)?;
+    let name = RecordingName::parse("Рендер видео")?;
+    let first = writer.insert_recording(name.as_ref(), FIRST_MS)?;
+    let first = writer.finish_recording(first.id, SECOND_MS, EndReason::Stopped)?;
+    let second = writer.insert_recording(None, THIRD_MS)?;
+
+    assert_eq!(writer.list_recordings()?, [second.clone(), first.clone()]);
+    assert_eq!(writer.find_latest_recording()?, Some(second));
+    assert_eq!(writer.find_recording(first.id)?, Some(first));
+    Ok(())
+}
+
+#[test]
+fn never_ends_a_recording_before_its_start() -> Result<(), Box<dyn Error>> {
+    let (_directory, path) = create_database_dir()?;
+    let writer = Database::open_writer(&path)?;
+    let started = writer.insert_recording(None, SECOND_MS)?;
+
+    let finished = writer.finish_recording(started.id, FIRST_MS, EndReason::Stopped)?;
+
+    assert_eq!(finished.ended_at_ms, Some(SECOND_MS));
+    Ok(())
+}
+
+#[test]
+fn keeps_only_one_recording_active() -> Result<(), Box<dyn Error>> {
+    let (_directory, path) = create_database_dir()?;
+    let writer = Database::open_writer(&path)?;
+    writer.insert_recording(None, FIRST_MS)?;
+
+    let second = writer.insert_recording(None, SECOND_MS);
+
+    assert!(matches!(second, Err(StorageError::Sqlite(_))));
     Ok(())
 }

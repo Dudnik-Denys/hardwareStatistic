@@ -105,8 +105,11 @@ const COLUMNS: &[Column] = &[
 // FUNCTIONS:
 
 pub(super) fn list_column_names() -> Vec<&'static str> {
-    let metric_names = COLUMNS.iter().map(|column| column.name);
-    iter::once(TIME_COLUMN).chain(metric_names).collect()
+    iter::once(TIME_COLUMN).chain(list_metric_names()).collect()
+}
+
+pub(super) fn list_metric_names() -> Vec<&'static str> {
+    COLUMNS.iter().map(|column| column.name).collect()
 }
 
 pub(super) fn encode_sample(sample: &Sample) -> Vec<Option<i64>> {
@@ -119,14 +122,30 @@ pub(super) fn encode_sample(sample: &Sample) -> Vec<Option<i64>> {
 }
 
 pub(super) fn decode_row(row: &Row<'_>) -> rusqlite::Result<Sample> {
-    let mut metrics = Metrics::default();
-    for (index, column) in (1..).zip(COLUMNS) {
-        (column.decode)(&mut metrics, row.get(index)?);
-    }
     Ok(Sample {
         taken_at_ms: row.get(0)?,
-        metrics,
+        metrics: decode_metrics(row, 1)?,
     })
+}
+
+pub(super) fn decode_metrics(row: &Row<'_>, first_index: usize) -> rusqlite::Result<Metrics> {
+    let mut metrics = Metrics::default();
+    for (index, column) in (first_index..).zip(COLUMNS) {
+        (column.decode)(&mut metrics, row.get(index)?);
+    }
+    Ok(metrics)
+}
+
+pub(super) fn encode_load(percent: f32) -> Option<i64> {
+    (CENTI.encode)(percent)
+}
+
+pub(super) fn decode_load(stored: i64) -> Option<f32> {
+    (CENTI.decode)(stored)
+}
+
+pub(super) fn encode_bytes(bytes: u64) -> Option<i64> {
+    (BYTES.encode)(bytes)
 }
 
 fn scale_up(value: f32, factor: f64) -> Option<i64> {

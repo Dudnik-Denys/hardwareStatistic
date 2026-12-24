@@ -4,11 +4,13 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::paths::AppPaths;
+use crate::process::ProcessUsage;
 use crate::sample::Metrics;
 
 // CONSTANTS:
 
 const TAKEN_AT_MS: i64 = 1_800_000_000_000;
+const PROCESS_MEMORY_BYTES: u64 = 1_048_576;
 const WHOLE_RANGE: TimeRange = TimeRange {
     from_ms: 0,
     to_ms: i64::MAX,
@@ -53,6 +55,33 @@ fn stores_fractions_as_scaled_integers() -> Result<(), Box<dyn Error>> {
     assert_eq!(restored.load_percent, Some(42.57));
     assert_eq!(restored.power_watts, Some(1.235));
     assert_eq!(restored.temperature_celsius, Some(61.0));
+    Ok(())
+}
+
+#[test]
+fn stores_process_load_in_centipercent_and_each_name_once() -> Result<(), Box<dyn Error>> {
+    let (_directory, database) = open_database()?;
+    let usage = ProcessUsage {
+        name: "render".to_owned(),
+        load_percent: 250.556,
+        memory_bytes: PROCESS_MEMORY_BYTES,
+    };
+
+    for taken_at_ms in [TAKEN_AT_MS, TAKEN_AT_MS + 1000] {
+        let sample = Sample {
+            taken_at_ms,
+            metrics: Metrics::default(),
+        };
+        database.insert_snapshot(&sample, std::slice::from_ref(&usage))?;
+    }
+
+    let stored: (i64, i64, i64) = database.connection.query_row(
+        "SELECT (SELECT COUNT(*) FROM process), COUNT(*), MAX(cpu_load_centipercent)
+         FROM process_sample",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(stored, (1, 2, 25_056));
     Ok(())
 }
 

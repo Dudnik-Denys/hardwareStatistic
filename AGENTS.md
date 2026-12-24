@@ -46,6 +46,7 @@ STATUS: failed
 | `*.rs`, `Cargo.toml` | `rust.md` |
 | сбор показателей, датчики | `sensors.md` |
 | сокет, CLI | `ipc.md` |
+| база, миграции | `storage.md` |
 | приложение, строка меню, окно | `app.md` |
 | тесты | `tests.md` |
 

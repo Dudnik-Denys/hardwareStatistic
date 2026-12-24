@@ -1,15 +1,15 @@
 mod common;
 
-use std::sync::{Arc, atomic, mpsc};
+use std::sync::mpsc;
 use std::time::Duration;
 
-use hwstat_core::clock::Clock;
 use hwstat_core::constants::{BACKGROUND_INTERVAL, LIVE_INTERVAL};
 use hwstat_core::monitor::{Monitor, MonitorDeps, MonitorEvent};
 use hwstat_core::sample::Metrics;
 use hwstat_core::source::{MetricSource, SourceError};
 use hwstat_core::storage::{Database, TimeRange};
 
+use crate::common::fakes::{FakeProcesses, SteppingClock};
 use crate::common::{create_database_dir, create_sample};
 
 // TYPES:
@@ -36,21 +36,9 @@ const WHOLE_RANGE: TimeRange = TimeRange {
 
 // STRUCTS:
 
-struct SteppingClock {
-    now_ms: Arc<atomic::AtomicI64>,
-    step_ms: i64,
-}
-
-impl Clock for SteppingClock {
-    fn now_ms(&self) -> i64 {
-        self.now_ms
-            .fetch_add(self.step_ms, atomic::Ordering::SeqCst)
-    }
-}
-
 struct ScriptedSource {
     script: mpsc::Receiver<ScriptedRead>,
-    now_ms: Arc<atomic::AtomicI64>,
+    clock: SteppingClock,
 }
 
 impl MetricSource for ScriptedSource {
@@ -59,8 +47,7 @@ impl MetricSource for ScriptedSource {
             return Err(SourceError::Unavailable(String::new()));
         };
 
-        self.now_ms
-            .fetch_add(read.clock_jump_ms, atomic::Ordering::SeqCst);
+        self.clock.advance(read.clock_jump_ms);
         read.outcome
     }
 }
@@ -75,15 +62,16 @@ impl MonitorRig {
     fn start(database: Database, step_ms: i64) -> Self {
         let (script, reads) = mpsc::channel();
         let (event_sender, events) = mpsc::channel();
-        let now_ms = Arc::new(atomic::AtomicI64::new(START_MS));
+        let clock = SteppingClock::new(START_MS, step_ms);
         let source = ScriptedSource {
             script: reads,
-            now_ms: Arc::clone(&now_ms),
+            clock: clock.clone(),
         };
         let monitor = Monitor::start(MonitorDeps {
             source_factory: Box::new(move || -> Box<dyn MetricSource> { Box::new(source) }),
+            process_source: Box::new(FakeProcesses::default()),
             database,
-            clock: Box::new(SteppingClock { now_ms, step_ms }),
+            clock: Box::new(clock),
             listener: Box::new(move |event| {
                 let _ = event_sender.send(event);
             }),
@@ -122,10 +110,7 @@ fn stores_sample_and_notifies_listener() -> TestResult {
     };
     assert_eq!(sample, create_sample(sample.taken_at_ms));
     assert_eq!(rig.monitor.latest_sample(), Some(sample.clone()));
-    assert_eq!(
-        rig.monitor.latest_reader().latest_sample(),
-        Some(sample.clone())
-    );
+    assert_eq!(rig.monitor.client().latest_sample(), Some(sample.clone()));
     let reader = Database::open_reader(&path)?;
     assert_eq!(reader.list_samples(WHOLE_RANGE)?, [sample]);
     Ok(())

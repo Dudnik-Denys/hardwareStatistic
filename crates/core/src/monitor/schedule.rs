@@ -3,7 +3,7 @@ mod tests;
 
 use std::time::Duration;
 
-use crate::constants::{BACKGROUND_INTERVAL, LIVE_INTERVAL};
+use crate::constants::{BACKGROUND_INTERVAL, GAP_INTERVALS, LIVE_INTERVAL};
 
 // TYPES:
 
@@ -13,21 +13,18 @@ struct LastRead {
     interval: Duration,
 }
 
-// CONSTANTS:
-
-const GAP_INTERVALS: u32 = 3;
-
 // STRUCTS:
 
 #[derive(Default)]
 pub(super) struct SampleSchedule {
     viewers: usize,
+    is_recording: bool,
     last_read: Option<LastRead>,
 }
 
 impl SampleSchedule {
     pub(super) fn interval(&self) -> Duration {
-        if self.viewers > 0 {
+        if self.viewers > 0 || self.is_recording {
             LIVE_INTERVAL
         } else {
             BACKGROUND_INTERVAL
@@ -40,6 +37,10 @@ impl SampleSchedule {
 
     pub(super) fn remove_viewer(&mut self) {
         self.viewers = self.viewers.saturating_sub(1);
+    }
+
+    pub(super) fn set_recording(&mut self, is_recording: bool) {
+        self.is_recording = is_recording;
     }
 
     pub(super) fn is_after_gap(&self, now_ms: i64) -> bool {

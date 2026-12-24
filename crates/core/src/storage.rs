@@ -1,5 +1,8 @@
+mod recording;
+mod report;
 mod row;
 mod schema;
+mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -8,6 +11,7 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, params_from_iter};
 use thiserror::Error;
 
+use crate::process::ProcessUsage;
 use crate::sample::Sample;
 
 // TYPES:
@@ -26,6 +30,12 @@ pub enum StorageError {
     Sqlite(#[from] rusqlite::Error),
 }
 
+// CONSTANTS:
+
+const INSERT_PROCESS_SAMPLE: &str = "INSERT OR IGNORE INTO process_sample
+    (taken_at_ms, process_id, cpu_load_centipercent, memory_bytes)
+    SELECT ?1, id, ?3, ?4 FROM process WHERE name = ?2";
+
 // STRUCTS:
 
 pub struct Database {
@@ -37,6 +47,7 @@ impl Database {
         let mut connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "foreign_keys", false)?;
         schema::apply_migrations(&mut connection)?;
         Ok(Self { connection })
     }
@@ -54,10 +65,43 @@ impl Database {
         Ok(())
     }
 
+    pub fn insert_snapshot(
+        &self,
+        sample: &Sample,
+        processes: &[ProcessUsage],
+    ) -> Result<(), StorageError> {
+        let transaction = self.connection.unchecked_transaction()?;
+        self.insert_sample(sample)?;
+        for usage in processes {
+            self.insert_process_usage(sample.taken_at_ms, usage)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn list_samples(&self, range: TimeRange) -> Result<Vec<Sample>, StorageError> {
         let mut statement = self.connection.prepare_cached(&build_select_query())?;
         let rows = statement.query_map([range.from_ms, range.to_ms], row::decode_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn insert_process_usage(
+        &self,
+        taken_at_ms: i64,
+        usage: &ProcessUsage,
+    ) -> Result<(), StorageError> {
+        let mut name_statement = self
+            .connection
+            .prepare_cached("INSERT OR IGNORE INTO process (name) VALUES (?1)")?;
+        name_statement.execute([&usage.name])?;
+        let mut sample_statement = self.connection.prepare_cached(INSERT_PROCESS_SAMPLE)?;
+        sample_statement.execute((
+            taken_at_ms,
+            &usage.name,
+            row::encode_load(usage.load_percent),
+            row::encode_bytes(usage.memory_bytes),
+        ))?;
+        Ok(())
     }
 }
 

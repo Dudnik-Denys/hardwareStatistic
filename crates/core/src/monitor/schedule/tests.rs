@@ -30,6 +30,23 @@ fn switches_interval_with_viewers() {
 }
 
 #[test]
+fn reads_every_live_interval_while_recording_without_viewers() {
+    let mut schedule = SampleSchedule::default();
+
+    schedule.set_recording(true);
+    assert_eq!(schedule.interval(), LIVE_INTERVAL);
+
+    schedule.add_viewer();
+    assert_eq!(schedule.interval(), LIVE_INTERVAL);
+
+    schedule.remove_viewer();
+    assert_eq!(schedule.interval(), LIVE_INTERVAL);
+
+    schedule.set_recording(false);
+    assert_eq!(schedule.interval(), BACKGROUND_INTERVAL);
+}
+
+#[test]
 fn ignores_extra_viewer_removal() {
     let mut schedule = SampleSchedule::default();
 

@@ -1,15 +1,21 @@
+mod client;
+mod recorder;
+mod sampling;
 mod schedule;
 
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
 
 use crate::clock::Clock;
+use crate::process::ProcessSource;
+use crate::recording::Recording;
 use crate::sample::Sample;
 use crate::source::{MetricSource, SourceError};
 use crate::storage::{Database, StorageError};
 
-use self::schedule::SampleSchedule;
+pub use self::client::MonitorClient;
+use self::client::MonitorCommand;
+use self::sampling::SamplingLoop;
 
 // TYPES:
 
@@ -19,6 +25,7 @@ pub type MonitorListener = Box<dyn Fn(MonitorEvent) + Send>;
 
 pub struct MonitorDeps {
     pub source_factory: SourceFactory,
+    pub process_source: Box<dyn ProcessSource + Send>,
     pub database: Database,
     pub clock: Box<dyn Clock>,
     pub listener: MonitorListener,
@@ -28,150 +35,68 @@ pub struct MonitorDeps {
 pub enum MonitorEvent {
     Sampled(Sample),
     SourceFailed(SourceError),
+    ProcessesFailed(SourceError),
     StorageFailed(StorageError),
-}
-
-enum MonitorCommand {
-    ViewerAdded,
-    ViewerRemoved,
-    Stopped,
+    RecordingChanged(Option<Recording>),
 }
 
 // STRUCTS:
 
 pub struct Monitor {
-    commands: Sender<MonitorCommand>,
-    latest: LatestSampleReader,
-    worker: Option<thread::JoinHandle<()>>,
+    client: MonitorClient,
+    worker: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 impl Monitor {
     pub fn start(deps: MonitorDeps) -> Self {
         let (commands, received_commands) = mpsc::channel();
-        let latest = LatestSampleReader::default();
-        let worker_latest = latest.clone();
+        let client = MonitorClient::new(commands);
+        let state = client.share_state();
         let worker = thread::spawn(move || {
-            SamplingLoop::new(deps, worker_latest).run(&received_commands);
+            SamplingLoop::new(deps, state).run(&received_commands);
         });
         Self {
-            commands,
-            latest,
-            worker: Some(worker),
+            client,
+            worker: Mutex::new(Some(worker)),
         }
     }
 
     pub fn latest_sample(&self) -> Option<Sample> {
-        self.latest.latest_sample()
+        self.client.latest_sample()
     }
 
-    pub fn latest_reader(&self) -> LatestSampleReader {
-        self.latest.clone()
+    pub fn client(&self) -> MonitorClient {
+        self.client.clone()
     }
 
     pub fn watch_live(&self) -> LiveViewer {
-        let _ = self.commands.send(MonitorCommand::ViewerAdded);
+        self.client.send_command(MonitorCommand::ViewerAdded);
         LiveViewer {
-            commands: self.commands.clone(),
+            client: self.client.clone(),
+        }
+    }
+
+    pub fn shutdown(&self) {
+        self.client.send_command(MonitorCommand::Stopped);
+        let mut worker = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(worker) = worker.take() {
+            let _ = worker.join();
         }
     }
 }
 
 impl Drop for Monitor {
     fn drop(&mut self) {
-        let _ = self.commands.send(MonitorCommand::Stopped);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct LatestSampleReader {
-    latest: Arc<Mutex<Option<Sample>>>,
-}
-
-impl LatestSampleReader {
-    pub fn latest_sample(&self) -> Option<Sample> {
-        self.latest
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn replace_sample(&self, sample: Option<Sample>) {
-        *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = sample;
+        self.shutdown();
     }
 }
 
 pub struct LiveViewer {
-    commands: Sender<MonitorCommand>,
+    client: MonitorClient,
 }
 
 impl Drop for LiveViewer {
     fn drop(&mut self) {
-        let _ = self.commands.send(MonitorCommand::ViewerRemoved);
-    }
-}
-
-struct SamplingLoop {
-    source: Box<dyn MetricSource>,
-    database: Database,
-    clock: Box<dyn Clock>,
-    listener: MonitorListener,
-    latest: LatestSampleReader,
-    schedule: SampleSchedule,
-}
-
-impl SamplingLoop {
-    fn new(deps: MonitorDeps, latest: LatestSampleReader) -> Self {
-        Self {
-            source: (deps.source_factory)(),
-            database: deps.database,
-            clock: deps.clock,
-            listener: deps.listener,
-            latest,
-            schedule: SampleSchedule::default(),
-        }
-    }
-
-    fn run(mut self, commands: &Receiver<MonitorCommand>) {
-        loop {
-            let wait = self.schedule.wait_from(self.clock.now_ms());
-            match commands.recv_timeout(wait) {
-                Ok(MonitorCommand::ViewerAdded) => self.schedule.add_viewer(),
-                Ok(MonitorCommand::ViewerRemoved) => self.schedule.remove_viewer(),
-                Err(mpsc::RecvTimeoutError::Timeout) => self.take_sample(),
-                Ok(MonitorCommand::Stopped) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            }
-        }
-    }
-
-    fn take_sample(&mut self) {
-        let now_ms = self.clock.now_ms();
-        let is_stale = self.schedule.is_after_gap(now_ms);
-        self.schedule.mark_read(now_ms);
-        match self.source.read_metrics() {
-            Ok(_) if is_stale => {}
-            Ok(metrics) => self.publish_sample(Sample {
-                taken_at_ms: now_ms,
-                metrics,
-            }),
-            Err(error) => self.report_source_failure(error),
-        }
-    }
-
-    fn publish_sample(&self, sample: Sample) {
-        let stored = self.database.insert_sample(&sample);
-        self.latest.replace_sample(Some(sample.clone()));
-
-        if let Err(error) = stored {
-            (self.listener)(MonitorEvent::StorageFailed(error));
-        }
-        (self.listener)(MonitorEvent::Sampled(sample));
-    }
-
-    fn report_source_failure(&self, error: SourceError) {
-        self.latest.replace_sample(None);
-        (self.listener)(MonitorEvent::SourceFailed(error));
+        self.client.send_command(MonitorCommand::ViewerRemoved);
     }
 }

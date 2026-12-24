@@ -7,9 +7,10 @@ use hwstat_core::clock::SystemClock;
 use hwstat_core::ipc::IpcError;
 use hwstat_core::ipc::protocol::{Request, RequestHandler, Response};
 use hwstat_core::ipc::server::IpcServer;
-use hwstat_core::monitor::{LatestSampleReader, Monitor, MonitorDeps, MonitorEvent};
+use hwstat_core::monitor::{Monitor, MonitorClient, MonitorDeps, MonitorEvent};
 use hwstat_core::paths::{AppPaths, PathError};
 use hwstat_core::sources::macos::MacmonSource;
+use hwstat_core::sources::ps::PsSource;
 use hwstat_core::storage::{Database, StorageError};
 use tauri::{ActivationPolicy, AppHandle, Manager, RunEvent};
 use thiserror::Error;
@@ -37,12 +38,12 @@ pub(crate) struct AppState {
     pub(crate) database_path: PathBuf,
 }
 
-type LatestReaderSlot = Arc<OnceLock<LatestSampleReader>>;
+type ClientSlot = Arc<OnceLock<MonitorClient>>;
 
 struct ServiceDeps {
     database: Database,
     database_path: PathBuf,
-    latest_slot: LatestReaderSlot,
+    client_slot: ClientSlot,
 }
 
 // FUNCTIONS:
@@ -51,8 +52,8 @@ pub(crate) fn run_app() -> Result<ExitCode, StartupError> {
     let paths = AppPaths::from_environment()?;
     paths.create_data_dir().map_err(StartupError::DataDir)?;
 
-    let latest_slot = LatestReaderSlot::default();
-    let handler = create_request_handler(Arc::clone(&latest_slot));
+    let client_slot = ClientSlot::default();
+    let handler = create_request_handler(Arc::clone(&client_slot));
     let _server = match IpcServer::start(&paths.socket, handler) {
         Err(IpcError::AlreadyRunning) => return Ok(ExitCode::SUCCESS),
         server => server?,
@@ -62,7 +63,7 @@ pub(crate) fn run_app() -> Result<ExitCode, StartupError> {
     run_event_loop(ServiceDeps {
         database,
         database_path: paths.database,
-        latest_slot,
+        client_slot,
     })
 }
 
@@ -70,12 +71,10 @@ pub(crate) fn report_startup_failure(error: &StartupError) {
     eprintln!("Ошибка запуска hwstat: {error}");
 }
 
-fn create_request_handler(latest_slot: LatestReaderSlot) -> RequestHandler {
+fn create_request_handler(client_slot: ClientSlot) -> RequestHandler {
     Box::new(move |request| match request {
         Request::LatestSample => Response::LatestSample {
-            sample: latest_slot
-                .get()
-                .and_then(LatestSampleReader::latest_sample),
+            sample: client_slot.get().and_then(MonitorClient::latest_sample),
         },
     })
 }
@@ -101,7 +100,7 @@ fn run_event_loop(deps: ServiceDeps) -> Result<ExitCode, StartupError> {
 
 fn start_services(app: &AppHandle, deps: ServiceDeps) -> tauri::Result<()> {
     let monitor = start_monitor(app.clone(), deps.database);
-    let _ = deps.latest_slot.set(monitor.latest_reader());
+    let _ = deps.client_slot.set(monitor.client());
     app.manage(AppState {
         monitor,
         database_path: deps.database_path,
@@ -112,6 +111,7 @@ fn start_services(app: &AppHandle, deps: ServiceDeps) -> tauri::Result<()> {
 fn start_monitor(app: AppHandle, database: Database) -> Monitor {
     Monitor::start(MonitorDeps {
         source_factory: Box::new(|| Box::new(MacmonSource::new())),
+        process_source: Box::new(PsSource::new()),
         database,
         clock: Box::new(SystemClock),
         listener: Box::new(move |event| forward_event(&app, event)),
@@ -134,10 +134,15 @@ fn present_event(app: &AppHandle, event: MonitorEvent) {
             eprintln!("Ошибка замера: {error}");
             tray::show_sample(app, None)
         }
+        MonitorEvent::ProcessesFailed(error) => {
+            eprintln!("Ошибка чтения процессов: {error}");
+            Ok(())
+        }
         MonitorEvent::StorageFailed(error) => {
             eprintln!("Ошибка записи замера: {error}");
             Ok(())
         }
+        MonitorEvent::RecordingChanged(_) => Ok(()),
     };
     if let Err(error) = outcome {
         eprintln!("Не удалось показать замер: {error}");
